@@ -71,6 +71,7 @@ class MainActivity : AppCompatActivity() {
             if (saved == null) pickFolder.launch(null) else installFolder(Uri.parse(saved))
         }
         b.btnApps.setOnClickListener { listApps() }
+        b.btnBackup.setOnClickListener { backupMenu() }
         b.btnReboot.setOnClickListener { rebootUnit() }
         b.btnTweaks.setOnClickListener { fastAnimations() }
         b.btnTerminal.setOnClickListener { startActivity(Intent(this, TerminalActivity::class.java)) }
@@ -252,6 +253,138 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("Cancel", null)
             .show()
     }
+
+    // ---- app backup / restore (APK + /data/data) ----
+    // Backups live on the unit at /sdcard/GeelyBackups/<pkg>/<timestamp>/ as the APK(s) plus a
+    // tar of /data/data (tar keeps owner/perms/symlinks even on the fuse sdcard). Restore reinstalls
+    // the APK, wipes the live data (keeps the fresh `lib`), extracts the tar, and chowns to the new
+    // UID. Android 5.1 grants permissions at install time, so nothing extra is needed there; SELinux
+    // is disabled on this unit, so no contexts to restore.
+
+    private val backupRoot = "/sdcard/GeelyBackups"
+
+    private fun backupMenu() {
+        if (!requireConnected()) return
+        io.execute {
+            try {
+                val pkgs = Adb.shell("pm list packages -3").lines()
+                    .mapNotNull { it.trim().removePrefix("package:").trim().ifEmpty { null } }
+                    .filter { it.isNotBlank() && !it.startsWith("[") }.sorted()
+                if (pkgs.isEmpty()) { log("No user apps found."); return@execute }
+                runOnUiThread {
+                    AlertDialog.Builder(this).setTitle("Back up / restore — pick app (${pkgs.size})")
+                        .setItems(pkgs.toTypedArray()) { _, w -> backupActions(pkgs[w]) }
+                        .setNegativeButton("Close", null).show()
+                }
+            } catch (e: Exception) { log("List apps failed: ${e.message}") }
+        }
+    }
+
+    private fun backupActions(pkg: String) {
+        AlertDialog.Builder(this).setTitle(pkg)
+            .setItems(arrayOf("Back up now (APK + data)", "Restore from backup…", "Delete backups")) { _, w ->
+                when (w) { 0 -> confirmBackup(pkg); 1 -> chooseRestore(pkg); else -> confirmDelete(pkg) }
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun confirmBackup(pkg: String) {
+        AlertDialog.Builder(this).setTitle("Back up $pkg")
+            .setMessage("Saves the APK and all app data to the unit (/sdcard/GeelyBackups). The app is force-stopped during the copy so its databases are consistent. Continue?")
+            .setPositiveButton("Back up") { _, _ ->
+                io.execute {
+                    try {
+                        log("Backing up $pkg …")
+                        log(Adb.runScript(backupScript(pkg, ts())).trim()); setLogVisible(true)
+                    } catch (e: Exception) { log("Backup failed: ${e.message}"); setLogVisible(true) }
+                }
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun chooseRestore(pkg: String) {
+        io.execute {
+            try {
+                val tss = Adb.shell("ls $backupRoot/$pkg 2>/dev/null").lines()
+                    .map { it.trim() }.filter { it.isNotEmpty() && !it.contains(' ') && !it.startsWith("[") }.sorted().reversed()
+                if (tss.isEmpty()) { log("No backups for $pkg yet."); setLogVisible(true); return@execute }
+                runOnUiThread {
+                    AlertDialog.Builder(this).setTitle("Restore $pkg — pick a backup")
+                        .setItems(tss.toTypedArray()) { _, w -> confirmRestore(pkg, tss[w]) }
+                        .setNegativeButton("Cancel", null).show()
+                }
+            } catch (e: Exception) { log("Couldn't list backups: ${e.message}") }
+        }
+    }
+
+    private fun confirmRestore(pkg: String, ts: String) {
+        AlertDialog.Builder(this).setTitle("Restore $pkg")
+            .setMessage("Reinstalls the backed-up APK and REPLACES all current data of $pkg with backup $ts. If a different-signed build is installed, it is uninstalled first. Continue?")
+            .setPositiveButton("Restore") { _, _ ->
+                io.execute {
+                    try {
+                        log("Restoring $pkg from $ts …")
+                        log(Adb.runScript(restoreScript(pkg, ts)).trim()); setLogVisible(true)
+                    } catch (e: Exception) { log("Restore failed: ${e.message}"); setLogVisible(true) }
+                }
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun confirmDelete(pkg: String) {
+        AlertDialog.Builder(this).setTitle("Delete backups")
+            .setMessage("Delete ALL backups of $pkg from the unit?")
+            .setPositiveButton("Delete") { _, _ ->
+                io.execute {
+                    try { Adb.shell("rm -rf $backupRoot/$pkg"); log("Deleted backups of $pkg.") }
+                    catch (e: Exception) { log("Delete failed: ${e.message}") }
+                }
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    // Shell scripts. `§` is the shell `$` (so Kotlin doesn't try to interpolate it); $pkg/$ts are
+    // injected by Kotlin. Run as root via Adb.runScript.
+    private fun backupScript(pkg: String, ts: String): String = """
+        BB=/system/bin/busybox
+        P="$pkg"
+        OUT="$backupRoot/$pkg/$ts"
+        §BB tar --help >/dev/null 2>&1 || { echo "ERR: this unit's busybox has no tar applet - cannot archive app data"; exit 2; }
+        mkdir -p "§OUT" || { echo "ERR: cannot create §OUT"; exit 1; }
+        pm path "§P" | while IFS= read -r l; do a=§{l#package:}; [ -f "§a" ] && cp "§a" "§OUT/"; done
+        ls "§OUT"/*.apk >/dev/null 2>&1 || { echo "ERR: could not copy the APK (is §P installed?)"; exit 1; }
+        am force-stop "§P" 2>/dev/null
+        if §BB gzip -c </dev/null >/dev/null 2>&1; then Z=z; E=tgz; else Z=; E=tar; fi
+        §BB tar c§{Z}f "§OUT/data.§E" -C /data/data/"§P" --exclude=./lib --exclude=./cache --exclude=./code_cache . 2>/dev/null || { echo "ERR: could not archive /data/data/§P"; exit 1; }
+        V=§(dumpsys package "§P" 2>/dev/null | §BB grep -m1 versionName | §BB tr -d ' ')
+        U=§(§BB stat -c %u /data/data/"§P" 2>/dev/null)
+        { echo "pkg=§P"; echo "time=$ts"; echo "§V"; echo "data=data.§E"; echo "uid_at_backup=§U"; } > "§OUT/manifest.txt"
+        echo "OK  backed up §P -> §OUT"
+        §BB du -sh "§OUT" 2>/dev/null
+    """.trimIndent().replace('§', '$')
+
+    private fun restoreScript(pkg: String, ts: String): String = """
+        BB=/system/bin/busybox
+        P="$pkg"
+        BK="$backupRoot/$pkg/$ts"
+        [ -d "§BK" ] || { echo "ERR: backup not found: §BK"; exit 1; }
+        A=""
+        for f in "§BK"/data.tgz "§BK"/data.tar; do [ -f "§f" ] && A="§f"; done
+        [ -n "§A" ] || { echo "ERR: no data archive in §BK"; exit 1; }
+        set -- "§BK"/*.apk
+        [ -f "§1" ] || { echo "ERR: no APK in §BK"; exit 1; }
+        echo "Installing APK(s)…"
+        if [ §# -gt 1 ]; then
+          R=§(pm install-multiple -r "§@" 2>&1); case "§R" in *Success*) ;; *) R=§(pm install -r "§BK/base.apk" 2>&1);; esac
+        else
+          R=§(pm install -r "§1" 2>&1)
+        fi
+        case "§R" in *Success*) echo "install: ok" ;; *) echo "install -r failed, trying clean reinstall…"; pm uninstall "§P" >/dev/null 2>&1; R=§(pm install "§1" 2>&1); echo "install: §R" ;; esac
+        case "§R" in *Success*) ;; *) echo "ERR: could not install the backed-up APK: §R"; exit 1 ;; esac
+        am force-stop "§P" 2>/dev/null
+        cd /data/data/"§P" 2>/dev/null || { echo "ERR: data dir missing after install"; exit 1; }
+        ls -a | while IFS= read -r e; do case "§e" in .|..|lib) ;; *) rm -rf "./§e" ;; esac; done
+        case "§A" in *.tgz) §BB tar xzf "§A" -C /data/data/"§P" ;; *) §BB tar xf "§A" -C /data/data/"§P" ;; esac || { echo "ERR: extract failed"; exit 1; }
+        U=§(§BB stat -c %u /data/data/"§P")
+        §BB chown -R §U:§U /data/data/"§P" 2>/dev/null
+        echo "OK  restored §P from $ts  (data owner uid §U). Launch it to check."
+    """.trimIndent().replace('§', '$')
 
     // ---- install helpers ----
 

@@ -47,6 +47,7 @@ $Features = @(
     [pscustomobject]@{ Key='seat';   Label='Seat-preset fix (clears vehicle-settings + reboots) - RISKY, UNVERIFIED';   Help='pm clear com.neusoft.optimus.wheeljack.setting, then reboot. May fix a corrupted seat preset - but a community report says it can wipe ALL your user settings, and it is UNVERIFIED. Leave off unless the seat preset is already broken.'; Assets=@('seatfix.sh') }
     [pscustomobject]@{ Key='backup'; Label='Read-only partition backup to the stick';              Help='dd of the critical small partitions (never touches resources). Cannot brick.'; Assets=@() }
     [pscustomobject]@{ Key='apps';   Label='Install any extra APKs in assets\apps\';               Help='pm install every *.apk found in assets\apps.'; Assets=@() }
+    [pscustomobject]@{ Key='revert'; Label='Revert to stock (undo everything the toolkit did)';     Help='Runs ALONE, ignoring the ticks above. Removes the steering daemon, root (patched adbd + su + geelysu), the Settings/extra APKs this toolkit installed, resets animations, and turns persistent wireless ADB back off. Cannot undo one-way actions like the seat fix; not a substitute for a factory reset or the partition backup.'; Assets=@() }
 )
 
 function Test-Asset([string]$name) { Test-Path (Join-Path $AssetsDir $name) }
@@ -106,22 +107,42 @@ function Build-DoneSh([hashtable]$sel, [string]$animVal) {
     if ($sel['root'] -or $sel['wheel']) {
         & $add '# ---------- /system installs ----------'
         & $add 'sys_rw'
+        # back up the stock install-recovery.sh once, so a later "revert to stock" can restore it
+        & $add 'mkdir -p /system/etc/geely-stock 2>/dev/null'
+        & $add '[ -f /system/etc/geely-stock/install-recovery.sh.orig ] || { [ -f "$IR" ] && cp "$IR" /system/etc/geely-stock/install-recovery.sh.orig; }'
         if ($sel['root']) {
             & $add 'cp "$USB/assets/adbd_root"     /system/bin/adbd_root     && chmod 755 /system/bin/adbd_root'
             & $add 'cp "$USB/assets/rootadb.sh"    /system/bin/rootadb.sh    && chmod 755 /system/bin/rootadb.sh'
             & $add 'cp "$USB/assets/geelysu"       /system/xbin/geelysu      && chmod 755 /system/xbin/geelysu'
             & $add 'cp "$USB/assets/geelysu"       /system/xbin/su           && chmod 755 /system/xbin/su'
             & $add 'cp "$USB/assets/geelysu.allow" /system/etc/geelysu.allow && chmod 644 /system/etc/geelysu.allow'
-            & $add 'grep -q rootadb.sh "$IR"          || echo "/system/bin/sh /system/bin/rootadb.sh &"  >> "$IR"'
-            & $add 'grep -q "geelysu --daemon" "$IR" || echo "/system/xbin/geelysu --daemon &" >> "$IR"'
             & $add 'log "root files installed"'
         }
         if ($sel['wheel']) {
             & $add 'cp "$USB/assets/steering.sh" /system/bin/steering.sh && chmod 755 /system/bin/steering.sh'
-            & $add 'grep -q steering.sh "$IR" || echo "/system/bin/steering.sh &" >> "$IR"'
             & $add 'log "steering installed"'
         }
+        # autostart lines go in a single marker-wrapped block so revert can remove them surgically.
+        # Rebuild the block each run: strip any old geely-stick block, then append a fresh one.
+        & $add '[ -f "$IR" ] && $BB awk ''BEGIN{s=0} /# >>> geely-stick >>>/{s=1} s==0{print} /# <<< geely-stick <<</{s=0}'' "$IR" > "$IR.tmp" 2>/dev/null && cat "$IR.tmp" > "$IR"; rm -f "$IR.tmp"'
+        & $add '[ -f "$IR" ] || echo "#!/system/bin/sh" > "$IR"'
+        & $add 'echo "# >>> geely-stick >>>" >> "$IR"'
+        if ($sel['root']) {
+            & $add 'echo "/system/bin/sh /system/bin/rootadb.sh &" >> "$IR"'
+            & $add 'echo "/system/xbin/geelysu --daemon &" >> "$IR"'
+        }
+        if ($sel['wheel']) {
+            & $add 'echo "/system/bin/steering.sh &" >> "$IR"'
+        }
+        & $add 'echo "# <<< geely-stick <<<" >> "$IR"'
+        & $add 'chmod 755 "$IR"'
         & $add 'sys_ro'
+    }
+
+    if ($sel['setapp'] -or $sel['apps']) {
+        & $add '# ---------- record installed packages (so revert can uninstall exactly these) ----------'
+        & $add 'mkdir -p /data/geely-stock 2>/dev/null'
+        & $add 'pm list packages 2>/dev/null | sort > /data/geely-stock/_before'
     }
 
     if ($sel['setapp']) {
@@ -133,6 +154,13 @@ function Build-DoneSh([hashtable]$sel, [string]$animVal) {
     if ($sel['apps']) {
         & $add '# ---------- extra APKs ----------'
         & $add 'for a in "$USB"/assets/apps/*.apk; do [ -f "$a" ] && pm install -r "$a" >>"$USB/done.log" 2>&1 && log "installed $a"; done'
+    }
+
+    if ($sel['setapp'] -or $sel['apps']) {
+        & $add 'pm list packages 2>/dev/null | sort > /data/geely-stock/_after'
+        & $add '$BB grep -vxF -f /data/geely-stock/_before /data/geely-stock/_after >> /data/geely-stock/installed-pkgs 2>/dev/null'
+        & $add 'rm -f /data/geely-stock/_before /data/geely-stock/_after'
+        & $add 'log "recorded newly installed packages for revert"'
     }
 
     if ($sel['root'])  { & $add '/system/xbin/geelysu --daemon' }
@@ -186,6 +214,64 @@ function Build-DoneSh([hashtable]$sel, [string]$animVal) {
     return $sb.ToString()
 }
 
+# ---- revert-to-stock (done.sh) ------------------------------------------
+function Build-RevertSh {
+    $nl = "`n"
+    $sb = New-Object System.Text.StringBuilder
+    $add = { param($s) [void]$sb.Append($s); [void]$sb.Append($nl) }
+
+    & $add '#!/system/bin/sh'
+    & $add '# Generated by Geely Stick Builder - REVERT TO STOCK. Runs as root via the USB boot hook.'
+    & $add '# Undoes the toolkit''s own changes. Cannot undo one-way actions (seat fix); not a factory reset.'
+    & $add 'USB=/mnt/media_rw/udisk1'
+    & $add 'BB=/system/bin/busybox'
+    & $add 'SYS=/dev/block/platform/mtk-msdc.0/by-name/system'
+    & $add 'IR=/system/bin/install-recovery.sh'
+    & $add 'log(){ echo "$($BB date 2>/dev/null): $*" >> "$USB/done.log" 2>/dev/null; }'
+    & $add 'sys_rw(){ mount -o rw,remount -t ext4 $SYS /system 2>>"$USB/done.log"; }'
+    & $add 'sys_ro(){ mount -o ro,remount -t ext4 $SYS /system 2>>"$USB/done.log"; sync; }'
+    & $add 'log "=== REVERT start ==="'
+    & $add 'log "id: $(id)"'
+
+    & $add '# stop our running daemons'
+    & $add 'for n in steering rootadb geelysu; do for p in $($BB ps 2>/dev/null | $BB grep "$n" | $BB grep -v grep | $BB awk ''{print $1}''); do kill $p 2>/dev/null; done; done'
+    & $add '# undo the live root bind-mount (reverts to stock adbd immediately; harmless if not bound)'
+    & $add 'umount /sbin/adbd 2>/dev/null'
+
+    & $add '# uninstall exactly the packages this toolkit installed (recorded at install time)'
+    & $add 'if [ -f /data/geely-stock/installed-pkgs ]; then while IFS= read -r pk; do pk=${pk#package:}; [ -n "$pk" ] && pm uninstall "$pk" >/dev/null 2>&1 && log "uninstalled $pk"; done < /data/geely-stock/installed-pkgs; fi'
+
+    & $add 'sys_rw'
+    & $add '# restore the stock install-recovery.sh if we backed it up; else strip our lines'
+    & $add 'if [ -f /system/etc/geely-stock/install-recovery.sh.orig ]; then cp /system/etc/geely-stock/install-recovery.sh.orig "$IR" && log "restored stock install-recovery.sh"; elif [ -f "$IR" ]; then $BB awk ''BEGIN{s=0} /# >>> geely-stick >>>/{s=1} s==0{print} /# <<< geely-stick <<</{s=0}'' "$IR" > "$IR.tmp"; $BB grep -v -E ''rootadb\.sh|geelysu|steering\.sh'' "$IR.tmp" > "$IR"; rm -f "$IR.tmp"; chmod 755 "$IR"; log "stripped geely-stick lines from install-recovery.sh"; fi'
+    & $add '# remove the files the toolkit added to /system'
+    & $add 'rm -f /system/bin/steering.sh /system/bin/adbd_root /system/bin/rootadb.sh /system/xbin/geelysu /system/xbin/su /system/etc/geelysu.allow'
+    & $add 'rm -rf /system/app/CarSettingApp /system/etc/geely-stock'
+    & $add 'log "removed toolkit files from /system"'
+    & $add 'sys_ro'
+
+    & $add '# reset animations to stock (1.0)'
+    & $add 'for s in window_animation_scale transition_animation_scale animator_duration_scale; do settings put global $s 1.0 2>/dev/null; done'
+
+    & $add '# turn persistent wireless ADB back off (stock = USB only)'
+    & $add 'setprop persist.adb.tcp.port "" 2>/dev/null; setprop service.adb.tcp.port "" 2>/dev/null'
+    & $add 'rm -f /data/property/persist.adb.tcp.port 2>/dev/null'
+    & $add 'settings put global adb_enabled 0 2>/dev/null'
+    & $add 'stop adbd 2>/dev/null; start adbd 2>/dev/null'
+
+    & $add '# clean runtime artifacts'
+    & $add 'rm -f /data/local/tmp/steering.scrub /data/local/tmp/steering.off /data/local/tmp/keys.log /data/local/tmp/rootadb.disable'
+    & $add 'rm -rf /data/geely-stock'
+
+    & $add '# ---------- finish ----------'
+    & $add 'sync'
+    & $add ('rm -rf "$USB/' + $TrigDir + '"')
+    & $add 'echo OK > "$USB/REVERTED.txt"; sync'
+    & $add 'log "=== REVERT end ==="'
+
+    return $sb.ToString()
+}
+
 function Build-InnerSh {
     @(
         '#!/system/bin/sh'
@@ -214,8 +300,13 @@ function Invoke-Build($drive, [hashtable]$sel, [string]$animVal, $logBox) {
     Write-Lf (Join-Path $td $TrigInner) (Build-InnerSh)
     & $say "Wrote trigger folder + inner launcher"
 
-    Write-Lf (Join-Path $root 'done.sh') (Build-DoneSh $sel $animVal)
-    & $say "Wrote done.sh"
+    if ($sel['revert']) {
+        Write-Lf (Join-Path $root 'done.sh') (Build-RevertSh)
+        & $say "Wrote done.sh (REVERT TO STOCK)"
+    } else {
+        Write-Lf (Join-Path $root 'done.sh') (Build-DoneSh $sel $animVal)
+        & $say "Wrote done.sh"
+    }
 
     $needAssets = $false
     foreach ($f in $Features) { if ($sel[$f.Key] -and (($f.Assets.Count -gt 0) -or ($f.Key -eq 'apps'))) { $needAssets = $true } }
@@ -343,11 +434,14 @@ try {
         $sel = @{}
         foreach ($k in $checks.Keys) { $sel[$k] = $checks[$k].Checked }
         if (-not ($sel.Values -contains $true)) { [void][System.Windows.Forms.MessageBox]::Show('Tick at least one feature.', 'Nothing selected'); return }
+        # Revert runs alone: it ignores (and overrides) every other tick.
+        if ($sel['revert']) { foreach ($k in @($sel.Keys)) { if ($k -ne 'revert') { $sel[$k] = $false } } }
 
         $animMap = @{ 0 = '0'; 1 = '0.5'; 2 = '1.0' }
         $animVal = $animMap[[int]$cmbAnim.SelectedIndex]
 
-        $msg = "This will ERASE $($drive.Letter)  ""$($drive.Label)""  (~$($drive.SizeGB) GB) and build the stick.`n`nContinue?"
+        $action = if ($sel['revert']) { "build a REVERT-TO-STOCK stick that UNDOES the toolkit's changes (other ticks ignored)" } else { "build the stick" }
+        $msg = "This will ERASE $($drive.Letter)  ""$($drive.Label)""  (~$($drive.SizeGB) GB) and $action.`n`nContinue?"
         if ([System.Windows.Forms.MessageBox]::Show($msg, 'Confirm format', 'YesNo', 'Warning') -ne 'Yes') { return }
 
         $btnBuild.Enabled = $false

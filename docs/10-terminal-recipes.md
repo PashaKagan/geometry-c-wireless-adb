@@ -204,3 +204,80 @@ getprop | grep -iE 'build|product|secure'                # unit identity
 
 The Geely Remote app's **Get report** button bundles most of these. When sharing logs publicly,
 **strip navigation / address lines** (e.g. `AapNavigation`) first.
+
+---
+
+## 11. App backup / restore (APK + data)
+
+The same thing the [phone app](08-geely-remote-app.md) does, by hand. Keep a full, restorable backup
+of an app (APK + data) before testing another version, then roll it back. Backups live on the unit at
+`/sdcard/GeelyBackups/<pkg>/<timestamp>/`; the data is stored as a `tar` so owners, permissions and
+symlinks survive even on the fuse `/sdcard`. Set `P` to the package.
+
+Back up:
+
+```sh
+BB=/system/bin/busybox
+P=com.example.app
+OUT=/sdcard/GeelyBackups/$P/$($BB date +%Y%m%d_%H%M%S)
+mkdir -p "$OUT"
+pm path "$P" | while IFS= read -r l; do a=${l#package:}; [ -f "$a" ] && cp "$a" "$OUT/"; done
+am force-stop "$P"
+$BB tar czf "$OUT/data.tgz" -C /data/data/"$P" --exclude=./lib --exclude=./cache --exclude=./code_cache .
+echo "backed up -> $OUT"; $BB du -sh "$OUT"
+```
+
+Restore (reinstalls the APK, replaces data, re-chowns to the new UID):
+
+```sh
+BB=/system/bin/busybox
+P=com.example.app
+BK=/sdcard/GeelyBackups/$P/<timestamp>      # pick one from: ls /sdcard/GeelyBackups/$P
+pm install -r "$BK"/base.apk || { pm uninstall "$P"; pm install "$BK"/base.apk; }
+am force-stop "$P"
+cd /data/data/"$P" || exit 1
+ls -a | while IFS= read -r e; do case "$e" in .|..|lib) ;; *) rm -rf "./$e" ;; esac; done
+$BB tar xzf "$BK"/data.tgz -C /data/data/"$P"
+U=$($BB stat -c %u /data/data/"$P"); $BB chown -R $U:$U /data/data/"$P"
+echo "restored $P; launch it to check"
+```
+
+> Safe direction is restoring your own backup (same version/signature). Restoring newer data onto an
+> older build can crash it. Logins kept in the system AccountManager or keystore live outside
+> `/data/data` and may need re-doing.
+
+---
+
+## 12. Revert to stock (undo the toolkit)
+
+The [stick builder](../tools/win-stick-builder/) has a one-tick **Revert to stock** mode (see
+[doc 11](11-revert-to-stock.md)); this is the manual equivalent over a terminal. It undoes the
+toolkit's own reversible changes. It can't undo one-way actions (the seat fix) and isn't a substitute
+for a factory reset or the [partition backup](05-partitions-and-backup.md).
+
+```sh
+BB=/system/bin/busybox
+IR=/system/bin/install-recovery.sh
+# stop daemons + drop the live root bind-mount
+for n in steering rootadb geelysu; do for p in $($BB ps|$BB grep "$n"|$BB grep -v grep|$BB awk '{print $1}'); do kill $p 2>/dev/null; done; done
+umount /sbin/adbd 2>/dev/null
+# uninstall what the stick installed (if it recorded them)
+[ -f /data/geely-stock/installed-pkgs ] && while IFS= read -r pk; do pm uninstall "${pk#package:}" 2>/dev/null; done < /data/geely-stock/installed-pkgs
+mount -o rw,remount -t ext4 /dev/block/platform/mtk-msdc.0/by-name/system /system
+# restore stock install-recovery.sh if backed up, else strip our lines
+if [ -f /system/etc/geely-stock/install-recovery.sh.orig ]; then cp /system/etc/geely-stock/install-recovery.sh.orig "$IR"
+elif [ -f "$IR" ]; then $BB grep -v -E 'rootadb\.sh|geelysu|steering\.sh' "$IR" > "$IR.tmp"; cat "$IR.tmp" > "$IR"; rm -f "$IR.tmp"; fi
+rm -f /system/bin/steering.sh /system/bin/adbd_root /system/bin/rootadb.sh /system/xbin/geelysu /system/xbin/su /system/etc/geelysu.allow
+rm -rf /system/app/CarSettingApp /system/etc/geely-stock
+mount -o ro,remount -t ext4 /dev/block/platform/mtk-msdc.0/by-name/system /system
+# animations back to stock, wireless ADB back off
+for s in window_animation_scale transition_animation_scale animator_duration_scale; do settings put global $s 1.0; done
+setprop persist.adb.tcp.port ""; rm -f /data/property/persist.adb.tcp.port
+rm -f /data/local/tmp/steering.scrub /data/local/tmp/steering.off /data/local/tmp/keys.log
+rm -rf /data/geely-stock
+echo "reverted (reboot to confirm)"
+```
+
+> ⚠️ This turns persistent wireless ADB back off, so after a reboot you reconnect over USB (or via
+> Developer Options) again. Extra APKs you installed by hand (not through the stick) aren't tracked,
+> so uninstall those yourself with `pm uninstall <pkg>`.
