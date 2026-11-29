@@ -38,9 +38,23 @@ letter and size** in the confirm dialog before you hit yes. Use a small (≤ 32 
 | Seat-preset fix | runs `assets/seatfix.sh` | `seatfix.sh` (you supply) |
 | Read-only partition backup | `dd` to the stick (can't brick) | — |
 | Extra APKs | `pm install assets/apps/*.apk` | your APKs |
+| **Revert to stock** | undoes the toolkit (runs alone) | — |
 
 The generated `done.sh` honours the unit's quirks automatically: single pass (the hook runs once per
 boot), `echo`-only persistence, the correct `/system` remount, no `printf`, and **no reboot**.
+
+## Revert to stock
+
+Tick **Revert to stock** (alone — it ignores the other ticks) to build a stick that **undoes** what
+the toolkit installed: the steering daemon, root (patched `adbd` + `su` + `geelysu`), the Settings /
+extra APKs it installed, the animation change, and persistent wireless ADB. It writes `REVERTED.txt`
+when done. It can't undo one-way actions (the seat fix) and isn't a factory reset. Full scope and
+caveats: **[docs/11-revert-to-stock.md](../../docs/11-revert-to-stock.md)**.
+
+To make revert surgical, the **install** pass wraps its `install-recovery.sh` additions in
+`# >>> geely-stick >>>` markers, backs up the stock `install-recovery.sh` to
+`/system/etc/geely-stock/`, and records installed package names to `/data/geely-stock/` — revert uses
+all three to put things back precisely.
 
 ## Notes
 
