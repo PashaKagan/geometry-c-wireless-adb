@@ -211,19 +211,21 @@ The Geely Remote app's **Get report** button bundles most of these. When sharing
 
 The same thing the [phone app](08-geely-remote-app.md) does, by hand. Keep a full, restorable backup
 of an app (APK + data) before testing another version, then roll it back. Backups live on the unit at
-`/sdcard/GeelyBackups/<pkg>/<timestamp>/`; the data is stored as a `tar` so owners, permissions and
-symlinks survive even on the fuse `/sdcard`. Set `P` to the package.
+`/data/GeelyBackups/<pkg>/<timestamp>/`. Storing on the real `/data` (ext4) keeps owners, permissions
+and symlinks, so a plain `cp -a` is enough, no `tar` needed (this unit's busybox has none). Use
+**busybox** `cp -a` (toolbox's mangles file modes). Set `P` to the package.
 
 Back up:
 
 ```sh
 BB=/system/bin/busybox
 P=com.example.app
-OUT=/sdcard/GeelyBackups/$P/$($BB date +%Y%m%d_%H%M%S)
+OUT=/data/GeelyBackups/$P/$($BB date +%Y%m%d_%H%M%S)
 mkdir -p "$OUT"
 pm path "$P" | while IFS= read -r l; do a=${l#package:}; [ -f "$a" ] && cp "$a" "$OUT/"; done
 am force-stop "$P"
-$BB tar czf "$OUT/data.tgz" -C /data/data/"$P" --exclude=./lib --exclude=./cache --exclude=./code_cache .
+$BB cp -a /data/data/"$P" "$OUT/data"
+rm -rf "$OUT/data/lib" "$OUT/data/cache" "$OUT/data/code_cache"
 echo "backed up -> $OUT"; $BB du -sh "$OUT"
 ```
 
@@ -232,13 +234,13 @@ Restore (reinstalls the APK, replaces data, re-chowns to the new UID):
 ```sh
 BB=/system/bin/busybox
 P=com.example.app
-BK=/sdcard/GeelyBackups/$P/<timestamp>      # pick one from: ls /sdcard/GeelyBackups/$P
+BK=/data/GeelyBackups/$P/<timestamp>      # pick one from: ls /data/GeelyBackups/$P
 pm install -r "$BK"/base.apk || { pm uninstall "$P"; pm install "$BK"/base.apk; }
 am force-stop "$P"
-cd /data/data/"$P" || exit 1
-ls -a | while IFS= read -r e; do case "$e" in .|..|lib) ;; *) rm -rf "./$e" ;; esac; done
-$BB tar xzf "$BK"/data.tgz -C /data/data/"$P"
-U=$($BB stat -c %u /data/data/"$P"); $BB chown -R $U:$U /data/data/"$P"
+D=/data/data/"$P"
+( cd "$D" && for e in * .*; do case "$e" in .|..|lib) ;; *) [ -e "$e" ] && rm -rf "./$e" ;; esac; done )
+( cd "$BK/data" && for e in * .*; do case "$e" in .|..) ;; *) [ -e "$e" ] && $BB cp -a "$e" "$D/" ;; esac; done )
+U=$(dumpsys package "$P" | $BB grep -m1 -o 'userId=[0-9]*' | $BB tr -dc '0-9'); $BB chown -R $U:$U "$D"
 echo "restored $P; launch it to check"
 ```
 
