@@ -32,15 +32,16 @@ and (now) using the unit's root. It speaks ADB directly from the phone via a ven
 ## App backup / restore (APK + data)
 
 Tap **Back up / restore app**, pick an app, then choose an action. Backups live **on the unit** at
-`/sdcard/GeelyBackups/<pkg>/<timestamp>/` and hold the APK(s) plus a `tar` of the app's `/data/data`.
-This makes the usual "try a build, roll back if I don't like it" loop a couple of taps.
+`/data/GeelyBackups/<pkg>/<timestamp>/` and hold the APK(s) plus a `cp -a` copy of the app's
+`/data/data`. This makes the usual "try a build, roll back if I don't like it" loop a couple of taps.
 
 - **Back up now** — force-stops the app (so its databases are consistent), copies the APK(s), and
-  tars `/data/data/<pkg>` (excluding `lib`, `cache`, `code_cache`). The `tar` is used on purpose: it
-  preserves owners, permissions and symlinks even though the backup sits on the fuse `/sdcard`.
+  `cp -a`s `/data/data/<pkg>` (then prunes `lib`, `cache`, `code_cache`). It's stored on the real
+  `/data` (ext4), which keeps owners, permissions and symlinks, so no archiver is needed. (busybox
+  `cp -a` is used; this unit's busybox has no `tar`, and toolbox's `cp -a` mangles file modes.)
 - **Restore from backup** — reinstalls the backed-up APK (falling back to an uninstall + clean
   install if a differently-signed build is in the way), wipes the live data (keeps the freshly
-  installed `lib`), extracts the `tar`, and `chown`s everything to the app's new UID.
+  installed `lib`), copies the backup back, and `chown`s everything to the app's new UID.
 - **Delete backups** — removes all backups of that app from the unit.
 
 Why this is simple and reliable on this unit: Android 5.1 grants app permissions **at install time**,
@@ -53,10 +54,9 @@ Caveats:
   the safe direction.
 - Apps that store logins via the system **AccountManager** or hardware **keystore** keys (uncommon
   for car/media apps) may need a re-login, since those live outside `/data/data`.
-- Backups are on the unit, so a **factory reset wipes them**. For the short-lived "try a version"
-  loop that's fine; copy a backup folder off with the Terminal's pull if you want it off-unit.
-- Needs the unit's `busybox` to have a `tar` applet (it does on this build); the app reports an error
-  if it's ever missing.
+- Backups sit on the data partition, so a **factory reset wipes them** (same partition as internal
+  storage). For the short-lived "try a version" loop that's fine; copy a backup folder off with the
+  Terminal's pull if you want it off-unit.
 
 The same thing from a shell is in [doc 10](10-terminal-recipes.md).
 

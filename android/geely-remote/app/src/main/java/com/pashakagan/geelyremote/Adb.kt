@@ -17,7 +17,9 @@ import java.io.File
  *
  * v0.12: long-running commands (screenrecord, logcat -f) run DETACHED from a normal
  *       one-shot shell on the main connection instead of on a 2nd simultaneous connection.
- * v0.21: app backup/restore (APK + /data/data tar) added in MainActivity, driven via runScript.
+ * v0.21: app backup/restore (APK + /data/data) added in MainActivity, driven via runScript.
+ * v0.22: backup switched from tar to `cp -a` onto /data/GeelyBackups (this unit's busybox has no
+ *        tar applet); UID via dumpsys userId instead of stat.
  *
  * All methods here BLOCK -- call them off the main thread.
  */
