@@ -20,6 +20,8 @@ import java.io.File
  * v0.21: app backup/restore (APK + /data/data) added in MainActivity, driven via runScript.
  * v0.22: backup switched from tar to `cp -a` onto /data/GeelyBackups (this unit's busybox has no
  *        tar applet); UID via dumpsys userId instead of stat.
+ * v0.23: backup also mirrored to the unit's Download folder and zipped to the phone's Download;
+ *        pullTree gained maxDepth/maxFiles params for the full app-data pull.
  *
  * All methods here BLOCK -- call them off the main thread.
  */
@@ -155,7 +157,7 @@ object Adb {
      * [localRoot]. Returns the local files with their path relative to [remote]. One long-timeout
      * connection for the whole transfer. Root adbd can read anywhere.
      */
-    fun pullTree(remote: String, localRoot: File): List<Pair<String, File>> = withLongConnection(120000) { d ->
+    fun pullTree(remote: String, localRoot: File, maxDepth: Int = 3, maxFiles: Int = 300): List<Pair<String, File>> = withLongConnection(300000) { d ->
         val out = mutableListOf<Pair<String, File>>()
         fun sh(c: String) = d.shell(c).let { it.output + it.errorOutput }
         // "name" is everything after the HH:MM time column (toolbox ls -l), so spaces survive.
@@ -167,9 +169,9 @@ object Adb {
         }
         fun walk(dir: String, rel: String, depth: Int) {
             for ((isDir, name) in entries(dir)) {
-                if (out.size >= 300) return
+                if (out.size >= maxFiles) return
                 val r = if (rel.isEmpty()) name else "$rel/$name"
-                if (isDir) { if (depth < 3) walk("$dir/$name", r, depth + 1) }
+                if (isDir) { if (depth < maxDepth) walk("$dir/$name", r, depth + 1) }
                 else {
                     val f = File(localRoot, r).apply { parentFile?.mkdirs() }
                     if (d.pull(f, "$dir/$name") is dadb.SyncResult.Success) out += r to f
@@ -217,6 +219,22 @@ object Adb {
 
     /** Pull over a dedicated long-timeout connection (big files: recordings, traces). */
     fun pullLong(remotePath: String, dst: File) = withLongConnection(120000) { it.pull(dst, remotePath); Unit }
+
+    /** Push a whole local folder to [remoteRoot] on the unit, preserving relative paths. One
+     *  long-timeout connection. Returns the number of files pushed. Used by restore-from-phone. */
+    fun pushTree(localRoot: File, remoteRoot: String): Int = withLongConnection(300000) { d ->
+        val files = localRoot.walkTopDown().filter { it.isFile }.toList()
+        val dirs = files.map { f -> ("$remoteRoot/" + f.relativeTo(localRoot).invariantSeparatorsPath).substringBeforeLast('/') }.toSortedSet()
+        d.shell("mkdir -p \"$remoteRoot\"\n" + dirs.joinToString("\n") { "mkdir -p \"$it\"" })
+        var n = 0
+        for (f in files) {
+            val remote = "$remoteRoot/" + f.relativeTo(localRoot).invariantSeparatorsPath
+            val r = d.push(f, remote)
+            if (r is dadb.SyncResult.Failure) throw IllegalStateException("push ${f.name} failed: ${r.reason}")
+            n++
+        }
+        n
+    }
 
     private fun alive(pid: String): Boolean =
         runCatching { shell("kill -0 $pid 2>/dev/null && echo ALIVE || echo DEAD") }.getOrDefault("").contains("ALIVE")
