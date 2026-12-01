@@ -26,7 +26,8 @@ and (now) using the unit's root. It speaks ADB directly from the phone via a ven
 - **Log card** — copy all / save / clear, with timestamps. Files the app saves go to the phone's
   `Download/GeelyRemote/<type>/`.
 - **Progress indicator** — a spinner with live text shows during long operations (installs, backup,
-  restore, and the backup transfers), with file counts for the pull/push so it never looks idle.
+  restore, and the backup transfers). The Wi-Fi pull/push report a **percentage** (files are counted
+  first), so it never looks idle.
 
 > Steering-wheel buttons are handled by the native system daemon (see [doc 4](04-wheel-buttons.md)),
 > not by this app. The app's role there is just the terminal you use to install or tweak that daemon.
@@ -48,8 +49,10 @@ Tap **Back up / restore app**, then choose **Back up / restore an installed app*
    as one `.zip`, pulled over Wi-Fi, so you have an off-unit copy you can keep or share.
 
 Actions for an installed app:
-- **Back up now** — force-stops the app (so its databases are consistent), then writes all three
-  copies above.
+- **Back up now** — force-stops the app (so its databases are consistent), copies the APK(s) and all
+  of `/data/data/<pkg>` (settings in `shared_prefs`, `databases`, `files`; minus `lib`/caches), **plus
+  the app's external data** at `/sdcard/Android/data/<pkg>` (minus its cache). So a restore brings the
+  app back as it was. Then writes all three copies above.
 - **Restore from backup** — reinstalls the backed-up APK (falling back to an uninstall + clean install
   if a differently-signed build is in the way), wipes the live data (keeps the freshly installed
   `lib`), copies the backup back, and `chown`s everything to the app's new UID. Reads copy (1).
