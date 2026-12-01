@@ -77,6 +77,29 @@
                     android:text="Not connected"
                     android:textStyle="bold" />
 
+                <LinearLayout
+                    android:id="@+id/busyRow"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:visibility="gone"
+                    android:paddingTop="8dp">
+                    <ProgressBar
+                        android:id="@+id/pbBusy"
+                        style="?android:attr/progressBarStyleSmall"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="10dp" />
+                    <TextView
+                        android:id="@+id/tvBusy"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:textSize="13sp"
+                        android:text="" />
+                </LinearLayout>
+
                 <Button
                     android:id="@+id/btnTerminal"
                     android:layout_width="match_parent"

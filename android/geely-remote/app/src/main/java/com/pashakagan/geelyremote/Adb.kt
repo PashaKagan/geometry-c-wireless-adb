@@ -22,6 +22,8 @@ import java.io.File
  *        tar applet); UID via dumpsys userId instead of stat.
  * v0.23: backup also mirrored to the unit's Download folder and zipped to the phone's Download;
  *        pullTree gained maxDepth/maxFiles params for the full app-data pull.
+ * v0.24: pullTree/pushTree take an onProgress callback; the UI shows a busy spinner + live counts
+ *        for installs, backup, restore and transfers.
  *
  * All methods here BLOCK -- call them off the main thread.
  */
@@ -157,7 +159,7 @@ object Adb {
      * [localRoot]. Returns the local files with their path relative to [remote]. One long-timeout
      * connection for the whole transfer. Root adbd can read anywhere.
      */
-    fun pullTree(remote: String, localRoot: File, maxDepth: Int = 3, maxFiles: Int = 300): List<Pair<String, File>> = withLongConnection(300000) { d ->
+    fun pullTree(remote: String, localRoot: File, maxDepth: Int = 3, maxFiles: Int = 300, onProgress: ((Int) -> Unit)? = null): List<Pair<String, File>> = withLongConnection(300000) { d ->
         val out = mutableListOf<Pair<String, File>>()
         fun sh(c: String) = d.shell(c).let { it.output + it.errorOutput }
         // "name" is everything after the HH:MM time column (toolbox ls -l), so spaces survive.
@@ -174,7 +176,7 @@ object Adb {
                 if (isDir) { if (depth < maxDepth) walk("$dir/$name", r, depth + 1) }
                 else {
                     val f = File(localRoot, r).apply { parentFile?.mkdirs() }
-                    if (d.pull(f, "$dir/$name") is dadb.SyncResult.Success) out += r to f
+                    if (d.pull(f, "$dir/$name") is dadb.SyncResult.Success) { out += r to f; onProgress?.invoke(out.size) }
                 }
             }
         }
@@ -222,7 +224,7 @@ object Adb {
 
     /** Push a whole local folder to [remoteRoot] on the unit, preserving relative paths. One
      *  long-timeout connection. Returns the number of files pushed. Used by restore-from-phone. */
-    fun pushTree(localRoot: File, remoteRoot: String): Int = withLongConnection(300000) { d ->
+    fun pushTree(localRoot: File, remoteRoot: String, onProgress: ((Int, Int) -> Unit)? = null): Int = withLongConnection(300000) { d ->
         val files = localRoot.walkTopDown().filter { it.isFile }.toList()
         val dirs = files.map { f -> ("$remoteRoot/" + f.relativeTo(localRoot).invariantSeparatorsPath).substringBeforeLast('/') }.toSortedSet()
         d.shell("mkdir -p \"$remoteRoot\"\n" + dirs.joinToString("\n") { "mkdir -p \"$it\"" })
@@ -231,7 +233,7 @@ object Adb {
             val remote = "$remoteRoot/" + f.relativeTo(localRoot).invariantSeparatorsPath
             val r = d.push(f, remote)
             if (r is dadb.SyncResult.Failure) throw IllegalStateException("push ${f.name} failed: ${r.reason}")
-            n++
+            n++; onProgress?.invoke(n, files.size)
         }
         n
     }

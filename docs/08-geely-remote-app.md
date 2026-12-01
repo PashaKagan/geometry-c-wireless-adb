@@ -25,6 +25,8 @@ and (now) using the unit's root. It speaks ADB directly from the phone via a ven
   unit's hardware screen-record is unusable).
 - **Log card** — copy all / save / clear, with timestamps. Files the app saves go to the phone's
   `Download/GeelyRemote/<type>/`.
+- **Progress indicator** — a spinner with live text shows during long operations (installs, backup,
+  restore, and the backup transfers), with file counts for the pull/push so it never looks idle.
 
 > Steering-wheel buttons are handled by the native system daemon (see [doc 4](04-wheel-buttons.md)),
 > not by this app. The app's role there is just the terminal you use to install or tweak that daemon.
