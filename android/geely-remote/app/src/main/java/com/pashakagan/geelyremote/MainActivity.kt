@@ -50,6 +50,10 @@ class MainActivity : AppCompatActivity() {
         if (uri != null) installSingle(uri)
     }
 
+    private val pickBackupZip = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) restoreFromPhoneZip(uri)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         b = ActivityMainBinding.inflate(layoutInflater)
@@ -255,6 +259,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ---- app backup / restore (APK + /data/data) ----
+    // Three copies per backup: (1) the authoritative restore source at /data/GeelyBackups/<pkg>/<ts>
+    // (ext4, perms preserved); (2) a browsable copy in the unit's Download folder (.nomedia keeps it
+    // out of the gallery); (3) a single .zip transmitted to the phone's Download/GeelyRemote. Restore
+    // always reads copy (1).
     // Backups live on the unit at /data/GeelyBackups/<pkg>/<timestamp>/ as the APK(s) plus a plain
     // `cp -a` copy of /data/data. Storing on the real /data (ext4) keeps owner/perms/symlinks, so no
     // archiver is needed (this unit's busybox has no tar applet). Restore reinstalls the APK, wipes
@@ -266,6 +274,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun backupMenu() {
         if (!requireConnected()) return
+        AlertDialog.Builder(this).setTitle("App backup / restore")
+            .setItems(arrayOf("Back up / restore an installed app", "Restore from a .zip on this phone")) { _, w ->
+                when (w) {
+                    0 -> pickInstalledForBackup()
+                    1 -> pickBackupZip.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                }
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun pickInstalledForBackup() {
         io.execute {
             try {
                 val pkgs = Adb.shell("pm list packages -3").lines()
@@ -290,15 +308,86 @@ class MainActivity : AppCompatActivity() {
 
     private fun confirmBackup(pkg: String) {
         AlertDialog.Builder(this).setTitle("Back up $pkg")
-            .setMessage("Saves the APK and all app data to the unit (/data/GeelyBackups). The app is force-stopped during the copy so its databases are consistent. Continue?")
+            .setMessage("Saves the APK + all app data to the unit (restore source in /data), a browsable copy in the unit's Download folder, and a single .zip to this phone's Download. The app is force-stopped during the copy so its databases are consistent. Continue?")
             .setPositiveButton("Back up") { _, _ ->
                 io.execute {
                     try {
                         log("Backing up $pkg …")
-                        log(Adb.runScript(backupScript(pkg, ts())).trim()); setLogVisible(true)
+                        val stamp = ts()
+                        val out = Adb.runScript(backupScript(pkg, stamp)).trim()
+                        log(out); setLogVisible(true)
+                        if (out.contains("OK  backed up")) zipBackupToPhone(pkg, stamp)
                     } catch (e: Exception) { log("Backup failed: ${e.message}"); setLogVisible(true) }
                 }
             }.setNegativeButton("Cancel", null).show()
+    }
+
+    /** Pull the unit's backup folder and save it as one .zip to the phone's Download/GeelyRemote. */
+    private fun zipBackupToPhone(pkg: String, stamp: String) {
+        try {
+            log("Transmitting backup to the phone …")
+            val tmp = File(cacheDir, "bk_$stamp").apply { deleteRecursively(); mkdirs() }
+            val files = Adb.pullTree("$backupRoot/$pkg/$stamp", tmp, maxDepth = 16, maxFiles = 20000)
+            if (files.isEmpty()) { log("Unit backup is saved, but nothing could be pulled to zip for the phone."); tmp.deleteRecursively(); return }
+            val zip = File(cacheDir, "$pkg-$stamp.zip")
+            java.util.zip.ZipOutputStream(java.io.BufferedOutputStream(java.io.FileOutputStream(zip))).use { zos ->
+                for ((rel, f) in files) {
+                    zos.putNextEntry(java.util.zip.ZipEntry(rel)); java.io.FileInputStream(f).use { it.copyTo(zos) }; zos.closeEntry()
+                }
+            }
+            val uri = saveToDownloads(zip, "appbackups/$pkg", "application/zip")
+            if (uri != null) log("Phone copy saved: Download/GeelyRemote/appbackups/$pkg/${zip.name}  (${files.size} files, ${zip.length() / 1024} KB)")
+            zip.delete(); tmp.deleteRecursively()
+        } catch (e: Exception) { log("Phone copy skipped (unit backup is fine): ${e.message}") }
+    }
+
+    /** Restore an app from a .zip previously saved to this phone: unzip here, push to the unit,
+     *  then run the normal restore. Package name is read from the zip's manifest.txt. */
+    private fun restoreFromPhoneZip(uri: Uri) {
+        if (!requireConnected()) return
+        io.execute {
+            try {
+                log("Reading backup zip from phone …"); setLogVisible(true)
+                val work = File(cacheDir, "fromphone_${ts()}").apply { deleteRecursively(); mkdirs() }
+                contentResolver.openInputStream(uri).use { ins ->
+                    if (ins == null) { log("Couldn't open the selected file."); work.deleteRecursively(); return@execute }
+                    java.util.zip.ZipInputStream(java.io.BufferedInputStream(ins)).use { zis ->
+                        var e = zis.nextEntry
+                        while (e != null) {
+                            val name = e.name.replace('\\', '/')
+                            if (!name.contains("..")) {
+                                val outF = File(work, name)
+                                if (e.isDirectory) outF.mkdirs() else { outF.parentFile?.mkdirs(); java.io.FileOutputStream(outF).use { zis.copyTo(it) } }
+                            }
+                            zis.closeEntry(); e = zis.nextEntry
+                        }
+                    }
+                }
+                val manifest = File(work, "manifest.txt")
+                val pkg = if (manifest.isFile) manifest.readLines().firstOrNull { it.startsWith("pkg=") }?.removePrefix("pkg=")?.trim() else null
+                if (pkg.isNullOrBlank()) { log("This zip has no manifest.txt with pkg= — not a Geely Remote app backup."); work.deleteRecursively(); return@execute }
+                val hasApk = work.listFiles { f -> f.name.endsWith(".apk") }?.isNotEmpty() == true
+                if (!File(work, "data").isDirectory || !hasApk) { log("Zip is missing the APK or data/ — can't restore."); work.deleteRecursively(); return@execute }
+                runOnUiThread {
+                    AlertDialog.Builder(this).setTitle("Restore $pkg from phone")
+                        .setMessage("Push this backup to the unit and REPLACE all current data of $pkg? If a different-signed build is installed, it is uninstalled first.")
+                        .setPositiveButton("Restore") { _, _ ->
+                            io.execute {
+                                val remote = "$backupRoot/$pkg/_fromphone"
+                                try {
+                                    log("Pushing backup to the unit …")
+                                    Adb.shell("rm -rf \"$remote\"")
+                                    val n = Adb.pushTree(work, remote)
+                                    log("Pushed $n files. Restoring …")
+                                    log(Adb.runScript(restoreScript(pkg, "_fromphone")).trim()); setLogVisible(true)
+                                } catch (e: Exception) { log("Restore from phone failed: ${e.message}"); setLogVisible(true) }
+                                finally { runCatching { Adb.shell("rm -rf \"$remote\"") }; work.deleteRecursively() }
+                            }
+                        }
+                        .setNegativeButton("Cancel") { _, _ -> work.deleteRecursively() }.show()
+                }
+            } catch (e: Exception) { log("Restore from phone failed: ${e.message}"); setLogVisible(true) }
+        }
     }
 
     private fun chooseRestore(pkg: String) {
@@ -331,10 +420,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun confirmDelete(pkg: String) {
         AlertDialog.Builder(this).setTitle("Delete backups")
-            .setMessage("Delete ALL backups of $pkg from the unit?")
+            .setMessage("Delete ALL backups of $pkg from the unit (both /data and the Download copy)? The .zip copies already on this phone's Download are left alone.")
             .setPositiveButton("Delete") { _, _ ->
                 io.execute {
-                    try { Adb.shell("rm -rf $backupRoot/$pkg"); log("Deleted backups of $pkg.") }
+                    try { Adb.shell("rm -rf $backupRoot/$pkg /sdcard/Download/GeelyBackups/$pkg"); log("Deleted $pkg backups from the unit (/data + Download). Phone .zip copies remain in Download/GeelyRemote/appbackups.") }
                     catch (e: Exception) { log("Delete failed: ${e.message}") }
                 }
             }.setNegativeButton("Cancel", null).show()
@@ -357,6 +446,10 @@ class MainActivity : AppCompatActivity() {
         V=§(dumpsys package "§P" 2>/dev/null | §BB grep -m1 versionName | §BB tr -d ' ')
         U=§(dumpsys package "§P" 2>/dev/null | §BB grep -m1 -o 'userId=[0-9]*' | §BB tr -dc '0-9')
         { echo "pkg=§P"; echo "time=$ts"; echo "§V"; echo "store=cp-a"; echo "uid_at_backup=§U"; } > "§OUT/manifest.txt"
+        DL="/sdcard/Download/GeelyBackups/§P"
+        mkdir -p "§DL" 2>/dev/null; : > /sdcard/Download/GeelyBackups/.nomedia 2>/dev/null
+        rm -rf "§DL/$ts" 2>/dev/null
+        §BB cp -r "§OUT" "§DL/" 2>/dev/null && echo "also in unit Download: §DL/$ts"
         echo "OK  backed up §P -> §OUT"
         §BB du -sh "§OUT" 2>/dev/null
     """.trimIndent().replace('§', '$')

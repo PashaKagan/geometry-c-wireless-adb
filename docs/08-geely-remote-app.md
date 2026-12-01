@@ -31,18 +31,32 @@ and (now) using the unit's root. It speaks ADB directly from the phone via a ven
 
 ## App backup / restore (APK + data)
 
-Tap **Back up / restore app**, pick an app, then choose an action. Backups live **on the unit** at
-`/data/GeelyBackups/<pkg>/<timestamp>/` and hold the APK(s) plus a `cp -a` copy of the app's
-`/data/data`. This makes the usual "try a build, roll back if I don't like it" loop a couple of taps.
+Tap **Back up / restore app**, then choose **Back up / restore an installed app** or **Restore from a
+.zip on this phone**.
 
-- **Back up now** — force-stops the app (so its databases are consistent), copies the APK(s), and
-  `cp -a`s `/data/data/<pkg>` (then prunes `lib`, `cache`, `code_cache`). It's stored on the real
-  `/data` (ext4), which keeps owners, permissions and symlinks, so no archiver is needed. (busybox
-  `cp -a` is used; this unit's busybox has no `tar`, and toolbox's `cp -a` mangles file modes.)
-- **Restore from backup** — reinstalls the backed-up APK (falling back to an uninstall + clean
-  install if a differently-signed build is in the way), wipes the live data (keeps the freshly
-  installed `lib`), copies the backup back, and `chown`s everything to the app's new UID.
-- **Delete backups** — removes all backups of that app from the unit.
+**Each backup is written to three places:**
+
+1. **`/data/GeelyBackups/<pkg>/<timestamp>/` on the unit** — the APK(s) plus a `cp -a` copy of
+   `/data/data`. This is the **restore source**: it's on the real `/data` (ext4), which keeps owners,
+   permissions and symlinks, so no archiver is needed. (busybox `cp -a` is used; this unit's busybox
+   has no `tar`, and toolbox's `cp -a` mangles file modes.)
+2. **`/sdcard/Download/GeelyBackups/<pkg>/<timestamp>/` on the unit** — a browsable copy in the unit's
+   Download folder. A `.nomedia` file is dropped alongside so app-data images don't flood the gallery.
+3. **`Download/GeelyRemote/appbackups/<pkg>/<pkg>-<timestamp>.zip` on the phone** — the whole backup
+   as one `.zip`, pulled over Wi-Fi, so you have an off-unit copy you can keep or share.
+
+Actions for an installed app:
+- **Back up now** — force-stops the app (so its databases are consistent), then writes all three
+  copies above.
+- **Restore from backup** — reinstalls the backed-up APK (falling back to an uninstall + clean install
+  if a differently-signed build is in the way), wipes the live data (keeps the freshly installed
+  `lib`), copies the backup back, and `chown`s everything to the app's new UID. Reads copy (1).
+- **Delete backups** — removes an app's backups from the unit (both `/data` and the Download copy).
+  The `.zip` copies already on the phone are left alone.
+
+**Restore from a phone `.zip`** — pick one of the `.zip` files from this phone; the app unzips it,
+pushes it back to the unit, and runs the same restore. The package is read from the zip's
+`manifest.txt`. This is how you recover after the on-unit copies are gone (e.g., a factory reset).
 
 Why this is simple and reliable on this unit: Android 5.1 grants app permissions **at install time**,
 so a reinstall restores them automatically (nothing to re-grant), and **SELinux is disabled**, so
@@ -54,9 +68,11 @@ Caveats:
   the safe direction.
 - Apps that store logins via the system **AccountManager** or hardware **keystore** keys (uncommon
   for car/media apps) may need a re-login, since those live outside `/data/data`.
-- Backups sit on the data partition, so a **factory reset wipes them** (same partition as internal
-  storage). For the short-lived "try a version" loop that's fine; copy a backup folder off with the
-  Terminal's pull if you want it off-unit.
+- Copies (1) and (2) sit on the data partition, so a **factory reset wipes them**; the phone `.zip`
+  (3) survives, and restore-from-phone brings it back.
+- Restoring from a phone `.zip` loses the exact file modes (a zip + push can't carry them), but the
+  app owns its data after the `chown`, so this works for virtually all apps. The on-unit copy (1) is
+  the perms-perfect one.
 
 The same thing from a shell is in [doc 10](10-terminal-recipes.md).
 

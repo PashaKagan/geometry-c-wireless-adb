@@ -215,6 +215,11 @@ of an app (APK + data) before testing another version, then roll it back. Backup
 and symlinks, so a plain `cp -a` is enough, no `tar` needed (this unit's busybox has none). Use
 **busybox** `cp -a` (toolbox's mangles file modes). Set `P` to the package.
 
+> The app additionally mirrors each backup to `/sdcard/Download/GeelyBackups/<pkg>/<timestamp>/` (a
+> browsable copy, with a `.nomedia` so app images stay out of the gallery) and pulls a single `.zip`
+> to the phone's `Download/GeelyRemote/appbackups/`. To mirror by hand, add after the backup:
+> `cp -r "$OUT" /sdcard/Download/GeelyBackups/$P/ ; : > /sdcard/Download/GeelyBackups/.nomedia`
+
 Back up:
 
 ```sh

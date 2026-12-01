@@ -11,8 +11,8 @@ android {
         applicationId = "com.pashakagan.geelyremote"
         minSdk = 26
         targetSdk = 34
-        versionCode = 22
-        versionName = "0.22"
+        versionCode = 23
+        versionName = "0.23"
     }
 
     // Stable signing key (committed) so every CI build is signed identically ->
