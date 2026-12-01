@@ -312,12 +312,14 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Back up") { _, _ ->
                 io.execute {
                     try {
+                        busyOn("Backing up $pkg on the unit …")
                         log("Backing up $pkg …")
                         val stamp = ts()
                         val out = Adb.runScript(backupScript(pkg, stamp)).trim()
                         log(out); setLogVisible(true)
                         if (out.contains("OK  backed up")) zipBackupToPhone(pkg, stamp)
                     } catch (e: Exception) { log("Backup failed: ${e.message}"); setLogVisible(true) }
+                    finally { busyOff() }
                 }
             }.setNegativeButton("Cancel", null).show()
     }
@@ -325,10 +327,12 @@ class MainActivity : AppCompatActivity() {
     /** Pull the unit's backup folder and save it as one .zip to the phone's Download/GeelyRemote. */
     private fun zipBackupToPhone(pkg: String, stamp: String) {
         try {
+            busyOn("Transmitting backup to the phone …")
             log("Transmitting backup to the phone …")
             val tmp = File(cacheDir, "bk_$stamp").apply { deleteRecursively(); mkdirs() }
-            val files = Adb.pullTree("$backupRoot/$pkg/$stamp", tmp, maxDepth = 16, maxFiles = 20000)
+            val files = Adb.pullTree("$backupRoot/$pkg/$stamp", tmp, maxDepth = 16, maxFiles = 20000) { n -> busyMsg("Fetching backup to phone … $n files") }
             if (files.isEmpty()) { log("Unit backup is saved, but nothing could be pulled to zip for the phone."); tmp.deleteRecursively(); return }
+            busyMsg("Zipping ${files.size} files for the phone …")
             val zip = File(cacheDir, "$pkg-$stamp.zip")
             java.util.zip.ZipOutputStream(java.io.BufferedOutputStream(java.io.FileOutputStream(zip))).use { zos ->
                 for ((rel, f) in files) {
@@ -347,10 +351,11 @@ class MainActivity : AppCompatActivity() {
         if (!requireConnected()) return
         io.execute {
             try {
+                busyOn("Reading backup zip from phone …")
                 log("Reading backup zip from phone …"); setLogVisible(true)
                 val work = File(cacheDir, "fromphone_${ts()}").apply { deleteRecursively(); mkdirs() }
                 contentResolver.openInputStream(uri).use { ins ->
-                    if (ins == null) { log("Couldn't open the selected file."); work.deleteRecursively(); return@execute }
+                    if (ins == null) { log("Couldn't open the selected file."); work.deleteRecursively(); busyOff(); return@execute }
                     java.util.zip.ZipInputStream(java.io.BufferedInputStream(ins)).use { zis ->
                         var e = zis.nextEntry
                         while (e != null) {
@@ -365,9 +370,10 @@ class MainActivity : AppCompatActivity() {
                 }
                 val manifest = File(work, "manifest.txt")
                 val pkg = if (manifest.isFile) manifest.readLines().firstOrNull { it.startsWith("pkg=") }?.removePrefix("pkg=")?.trim() else null
-                if (pkg.isNullOrBlank()) { log("This zip has no manifest.txt with pkg= — not a Geely Remote app backup."); work.deleteRecursively(); return@execute }
+                if (pkg.isNullOrBlank()) { log("This zip has no manifest.txt with pkg= — not a Geely Remote app backup."); work.deleteRecursively(); busyOff(); return@execute }
                 val hasApk = work.listFiles { f -> f.name.endsWith(".apk") }?.isNotEmpty() == true
-                if (!File(work, "data").isDirectory || !hasApk) { log("Zip is missing the APK or data/ — can't restore."); work.deleteRecursively(); return@execute }
+                if (!File(work, "data").isDirectory || !hasApk) { log("Zip is missing the APK or data/ — can't restore."); work.deleteRecursively(); busyOff(); return@execute }
+                busyOff()
                 runOnUiThread {
                     AlertDialog.Builder(this).setTitle("Restore $pkg from phone")
                         .setMessage("Push this backup to the unit and REPLACE all current data of $pkg? If a different-signed build is installed, it is uninstalled first.")
@@ -375,18 +381,20 @@ class MainActivity : AppCompatActivity() {
                             io.execute {
                                 val remote = "$backupRoot/$pkg/_fromphone"
                                 try {
+                                    busyOn("Pushing backup to the unit …")
                                     log("Pushing backup to the unit …")
                                     Adb.shell("rm -rf \"$remote\"")
-                                    val n = Adb.pushTree(work, remote)
+                                    val n = Adb.pushTree(work, remote) { done, total -> busyMsg("Pushing to unit … $done/$total files") }
+                                    busyMsg("Reinstalling + restoring data …")
                                     log("Pushed $n files. Restoring …")
                                     log(Adb.runScript(restoreScript(pkg, "_fromphone")).trim()); setLogVisible(true)
                                 } catch (e: Exception) { log("Restore from phone failed: ${e.message}"); setLogVisible(true) }
-                                finally { runCatching { Adb.shell("rm -rf \"$remote\"") }; work.deleteRecursively() }
+                                finally { runCatching { Adb.shell("rm -rf \"$remote\"") }; work.deleteRecursively(); busyOff() }
                             }
                         }
                         .setNegativeButton("Cancel") { _, _ -> work.deleteRecursively() }.show()
                 }
-            } catch (e: Exception) { log("Restore from phone failed: ${e.message}"); setLogVisible(true) }
+            } catch (e: Exception) { log("Restore from phone failed: ${e.message}"); setLogVisible(true); busyOff() }
         }
     }
 
@@ -411,9 +419,11 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Restore") { _, _ ->
                 io.execute {
                     try {
+                        busyOn("Restoring $pkg (reinstall + data) …")
                         log("Restoring $pkg from $ts …")
                         log(Adb.runScript(restoreScript(pkg, ts)).trim()); setLogVisible(true)
                     } catch (e: Exception) { log("Restore failed: ${e.message}"); setLogVisible(true) }
+                    finally { busyOff() }
                 }
             }.setNegativeButton("Cancel", null).show()
     }
@@ -485,8 +495,10 @@ class MainActivity : AppCompatActivity() {
         io.execute {
             try {
                 val tmp = copyToCache(uri, DocumentFile.fromSingleUri(this, uri)?.name?.takeIf { it.endsWith(".apk", true) } ?: "single.apk")
+                busyOn("Installing ${tmp.name} …")
                 log("Installing ${tmp.name} (${tmp.length() / 1024} KB) …"); Adb.install(tmp); tmp.delete(); log("  ✓ installed")
             } catch (e: Exception) { log("  ✗ install failed: ${e.message}") }
+            finally { busyOff() }
         }
     }
 
@@ -498,15 +510,17 @@ class MainActivity : AppCompatActivity() {
                 if (apks.isEmpty()) { log("No .apk files in that folder."); return@execute }
                 log("Found ${apks.size} APK(s). Installing…")
                 var ok = 0
-                for (df in apks) {
+                apks.forEachIndexed { i, df ->
                     val name = df.name ?: "app.apk"
                     try {
                         val tmp = copyToCache(df.uri, name)
+                        busyOn("Installing ${i + 1}/${apks.size}: $name …")
                         log("Installing $name …"); Adb.install(tmp); tmp.delete(); ok++; log("  ✓ $name")
                     } catch (e: Exception) { log("  ✗ $name: ${e.message}") }
                 }
                 log("Done: $ok/${apks.size} installed.")
             } catch (e: Exception) { log("Folder install failed: ${e.message}") }
+            finally { busyOff() }
         }
     }
 
@@ -619,6 +633,11 @@ class MainActivity : AppCompatActivity() {
             b.scroll.post { b.scroll.fullScroll(View.FOCUS_DOWN) }
         }
     }
+
+    // ---- busy indicator (spinner + live text) for long operations ----
+    private fun busyOn(msg: String) = runOnUiThread { b.tvBusy.text = msg; b.busyRow.visibility = View.VISIBLE }
+    private fun busyMsg(msg: String) = runOnUiThread { b.tvBusy.text = msg }
+    private fun busyOff() = runOnUiThread { b.busyRow.visibility = View.GONE; b.tvBusy.text = "" }
 
     override fun onDestroy() {
         super.onDestroy()
