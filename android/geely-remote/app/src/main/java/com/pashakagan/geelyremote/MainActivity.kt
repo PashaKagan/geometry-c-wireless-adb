@@ -330,7 +330,10 @@ class MainActivity : AppCompatActivity() {
             busyOn("Transmitting backup to the phone …")
             log("Transmitting backup to the phone …")
             val tmp = File(cacheDir, "bk_$stamp").apply { deleteRecursively(); mkdirs() }
-            val files = Adb.pullTree("$backupRoot/$pkg/$stamp", tmp, maxDepth = 16, maxFiles = 20000) { n -> busyMsg("Fetching backup to phone … $n files") }
+            val total = try { Adb.countTree("$backupRoot/$pkg/$stamp", 16, 20000) } catch (e: Exception) { 0 }
+            val files = Adb.pullTree("$backupRoot/$pkg/$stamp", tmp, maxDepth = 16, maxFiles = 20000) { n ->
+                busyMsg(if (total > 0) "Fetching backup to phone … ${n * 100 / total}%  ($n/$total)" else "Fetching backup to phone … $n files")
+            }
             if (files.isEmpty()) { log("Unit backup is saved, but nothing could be pulled to zip for the phone."); tmp.deleteRecursively(); return }
             busyMsg("Zipping ${files.size} files for the phone …")
             val zip = File(cacheDir, "$pkg-$stamp.zip")
@@ -384,7 +387,7 @@ class MainActivity : AppCompatActivity() {
                                     busyOn("Pushing backup to the unit …")
                                     log("Pushing backup to the unit …")
                                     Adb.shell("rm -rf \"$remote\"")
-                                    val n = Adb.pushTree(work, remote) { done, total -> busyMsg("Pushing to unit … $done/$total files") }
+                                    val n = Adb.pushTree(work, remote) { done, total -> busyMsg(if (total > 0) "Pushing to unit … ${done * 100 / total}%  ($done/$total)" else "Pushing to unit … $done files") }
                                     busyMsg("Reinstalling + restoring data …")
                                     log("Pushed $n files. Restoring …")
                                     log(Adb.runScript(restoreScript(pkg, "_fromphone")).trim()); setLogVisible(true)
@@ -453,6 +456,8 @@ class MainActivity : AppCompatActivity() {
         am force-stop "§P" 2>/dev/null
         §BB cp -a /data/data/"§P" "§OUT/data" || { echo "ERR: could not copy /data/data/§P"; exit 1; }
         rm -rf "§OUT/data/lib" "§OUT/data/cache" "§OUT/data/code_cache"
+        EXT=/sdcard/Android/data/"§P"
+        [ -d "§EXT" ] && { §BB cp -a "§EXT" "§OUT/extdata" 2>/dev/null; rm -rf "§OUT/extdata/cache"; echo "included external app data"; }
         V=§(dumpsys package "§P" 2>/dev/null | §BB grep -m1 versionName | §BB tr -d ' ')
         U=§(dumpsys package "§P" 2>/dev/null | §BB grep -m1 -o 'userId=[0-9]*' | §BB tr -dc '0-9')
         { echo "pkg=§P"; echo "time=$ts"; echo "§V"; echo "store=cp-a"; echo "uid_at_backup=§U"; } > "§OUT/manifest.txt"
@@ -486,6 +491,7 @@ class MainActivity : AppCompatActivity() {
         ( cd "§BK/data" && for e in * .*; do case "§e" in .|..) ;; *) [ -e "§e" ] && §BB cp -a "§e" "§D/" ;; esac; done )
         U=§(dumpsys package "§P" 2>/dev/null | §BB grep -m1 -o 'userId=[0-9]*' | §BB tr -dc '0-9')
         [ -n "§U" ] && §BB chown -R §U:§U "§D" 2>/dev/null
+        if [ -d "§BK/extdata" ]; then mkdir -p /sdcard/Android/data/"§P"; ( cd "§BK/extdata" && for e in * .*; do case "§e" in .|..) ;; *) [ -e "§e" ] && §BB cp -a "§e" /sdcard/Android/data/"§P"/ ;; esac; done ); echo "restored external app data"; fi
         echo "OK  restored §P from $ts  (data owner uid §U). Launch it to check."
     """.trimIndent().replace('§', '$')
 

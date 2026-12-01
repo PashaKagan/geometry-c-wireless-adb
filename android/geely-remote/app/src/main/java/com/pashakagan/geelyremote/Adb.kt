@@ -24,6 +24,8 @@ import java.io.File
  *        pullTree gained maxDepth/maxFiles params for the full app-data pull.
  * v0.24: pullTree/pushTree take an onProgress callback; the UI shows a busy spinner + live counts
  *        for installs, backup, restore and transfers.
+ * v0.25: backup also captures external app data (/sdcard/Android/data/<pkg>); countTree added so
+ *        transfers report a real percentage.
  *
  * All methods here BLOCK -- call them off the main thread.
  */
@@ -194,6 +196,28 @@ object Adb {
             else -> throw IllegalStateException("not found on the unit: $path (${kind.take(120)})")
         }
         out
+    }
+
+    /** Count the files pullTree would transfer (same ls walk, no pulls), so the UI can show a %. */
+    fun countTree(remote: String, maxDepth: Int = 3, maxFiles: Int = 300): Int = withLongConnection(120000) { d ->
+        fun sh(c: String) = d.shell(c).let { it.output + it.errorOutput }
+        fun entries(dir: String): List<Pair<Boolean, String>> = sh("ls -l \"$dir\" 2>&1").lines().mapNotNull { line ->
+            val t = line.trim().split(Regex("\\s+"))
+            val ti = t.indexOfFirst { it.matches(Regex("\\d{1,2}:\\d{2}")) }
+            if (ti < 0 || ti == t.size - 1 || line.isEmpty()) return@mapNotNull null
+            when (line[0]) { 'd' -> true; '-' -> false; else -> null }?.let { isDir -> isDir to t.drop(ti + 1).joinToString(" ") }
+        }
+        var n = 0
+        fun walk(dir: String, depth: Int) {
+            for ((isDir, name) in entries(dir)) {
+                if (n >= maxFiles) return
+                if (isDir) { if (depth < maxDepth) walk("$dir/$name", depth + 1) } else n++
+            }
+        }
+        val path = remote.trimEnd('/')
+        val kind = sh("ls -ld \"$path\" 2>&1").trim()
+        when { kind.startsWith("d") -> walk(path, 0); kind.startsWith("-") -> n = 1 }
+        n
     }
 
     /** Find PIDs of a process by name via `ps` (no `pidof` on this unit). Robust to column
