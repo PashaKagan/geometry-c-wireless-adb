@@ -46,7 +46,7 @@ $Features = @(
     [pscustomobject]@{ Key='anim';   Label='Set UI animation scale';                               Help='Lighter/snappier UI. Choose the scale on the right.'; Assets=@() }
     [pscustomobject]@{ Key='seat';   Label='Seat-preset fix (clears vehicle-settings + reboots) - RISKY, UNVERIFIED';   Help='pm clear com.neusoft.optimus.wheeljack.setting, then reboot. May fix a corrupted seat preset - but a community report says it can wipe ALL your user settings, and it is UNVERIFIED. Leave off unless the seat preset is already broken.'; Assets=@('seatfix.sh') }
     [pscustomobject]@{ Key='backup'; Label='Read-only partition backup to the stick';              Help='dd of the critical small partitions (never touches resources). Cannot brick.'; Assets=@() }
-    [pscustomobject]@{ Key='apps';   Label='Install any extra APKs in assets\apps\';               Help='pm install every *.apk found in assets\apps.'; Assets=@() }
+    [pscustomobject]@{ Key='apps';   Label='Bundle extra APKs (from assets\apps\) onto the stick';  Help='Copies every *.apk in assets\apps onto the stick at build time. Either way, at boot the stick installs EVERY *.apk it finds (in assets\apps, a top-level apps\, or the stick root), so you can also just drop APKs onto a finished stick. Results are written to INSTALLED.txt + done.log.'; Assets=@() }
     [pscustomobject]@{ Key='revert'; Label='Revert to stock (undo everything the toolkit did)';     Help='Runs ALONE, ignoring the ticks above. Removes the steering daemon, root (patched adbd + su + geelysu), the Settings/extra APKs this toolkit installed, resets animations, and turns persistent wireless ADB back off. Cannot undo one-way actions like the seat fix; not a substitute for a factory reset or the partition backup.'; Assets=@() }
 )
 
@@ -139,11 +139,11 @@ function Build-DoneSh([hashtable]$sel, [string]$animVal) {
         & $add 'sys_ro'
     }
 
-    if ($sel['setapp'] -or $sel['apps']) {
-        & $add '# ---------- record installed packages (so revert can uninstall exactly these) ----------'
-        & $add 'mkdir -p /data/geely-stock 2>/dev/null'
-        & $add 'pm list packages 2>/dev/null | sort > /data/geely-stock/_before'
-    }
+    # Record the package list before any install so "revert to stock" can uninstall
+    # exactly what this stick added. Always done (the APK scan below always runs).
+    & $add '# ---------- record installed packages (so revert can uninstall exactly these) ----------'
+    & $add 'mkdir -p /data/geely-stock 2>/dev/null'
+    & $add 'pm list packages 2>/dev/null | sort > /data/geely-stock/_before'
 
     if ($sel['setapp']) {
         & $add '# ---------- Settings shortcut app ----------'
@@ -151,17 +151,35 @@ function Build-DoneSh([hashtable]$sel, [string]$animVal) {
         & $add 'log "settings app installed"'
     }
 
-    if ($sel['apps']) {
-        & $add '# ---------- extra APKs ----------'
-        & $add 'for a in "$USB"/assets/apps/*.apk; do [ -f "$a" ] && pm install -r "$a" >>"$USB/done.log" 2>&1 && log "installed $a"; done'
-    }
+    # Extra APKs: scan the stick itself at boot and install EVERY *.apk found, so
+    # dropping APKs onto a finished stick works (not only ones baked in at build).
+    # Looks in assets/apps, a top-level apps/, and the stick root; de-dupes by name;
+    # stages to /data/local/tmp (pm install can be unreliable straight off FAT32);
+    # records each result and writes INSTALLED.txt so a failure is never silent.
+    & $add '# ---------- extra APKs (install every *.apk physically on the stick) ----------'
+    & $add 'APKTMP=/data/local/tmp/geely_apk; mkdir -p "$APKTMP" 2>/dev/null; : > "$APKTMP/.seen"'
+    & $add 'AF=0; AOK=0; AFAIL=0'
+    & $add 'for d in "$USB/assets/apps" "$USB/apps" "$USB"; do'
+    & $add '  for a in "$d"/*.apk; do'
+    & $add '    [ -f "$a" ] || continue'
+    & $add '    b=${a##*/}'
+    & $add '    $BB grep -qxF "$b" "$APKTMP/.seen" 2>/dev/null && continue'
+    & $add '    echo "$b" >> "$APKTMP/.seen"'
+    & $add '    AF=$((AF+1))'
+    & $add '    cp "$a" "$APKTMP/$b" 2>>"$USB/done.log"'
+    & $add '    R=$(pm install -r -d "$APKTMP/$b" 2>&1); echo "pm install $b: $R" >> "$USB/done.log"'
+    & $add '    case "$R" in *Success*) AOK=$((AOK+1)); log "installed $b" ;; *) AFAIL=$((AFAIL+1)); log "FAILED $b: $R" ;; esac'
+    & $add '    rm -f "$APKTMP/$b" 2>/dev/null'
+    & $add '  done'
+    & $add 'done'
+    & $add 'rm -rf "$APKTMP" 2>/dev/null'
+    & $add 'echo "APKs: found=$AF installed=$AOK failed=$AFAIL" > "$USB/INSTALLED.txt"; sync'
+    & $add 'log "APKs: found=$AF installed=$AOK failed=$AFAIL"'
 
-    if ($sel['setapp'] -or $sel['apps']) {
-        & $add 'pm list packages 2>/dev/null | sort > /data/geely-stock/_after'
-        & $add '$BB grep -vxF -f /data/geely-stock/_before /data/geely-stock/_after >> /data/geely-stock/installed-pkgs 2>/dev/null'
-        & $add 'rm -f /data/geely-stock/_before /data/geely-stock/_after'
-        & $add 'log "recorded newly installed packages for revert"'
-    }
+    & $add 'pm list packages 2>/dev/null | sort > /data/geely-stock/_after'
+    & $add '$BB grep -vxF -f /data/geely-stock/_before /data/geely-stock/_after >> /data/geely-stock/installed-pkgs 2>/dev/null'
+    & $add 'rm -f /data/geely-stock/_before /data/geely-stock/_after'
+    & $add 'log "recorded newly installed packages for revert"'
 
     if ($sel['root'])  { & $add '/system/xbin/geelysu --daemon' }
     if ($sel['wheel']) { & $add '( /system/bin/sh /system/bin/steering.sh now >/dev/null 2>&1 & )' }
@@ -336,7 +354,7 @@ function Invoke-Build($drive, [hashtable]$sel, [string]$animVal, $logBox) {
 
     & $say ""
     & $say "DONE. Safely eject, insert in the LEFT port with the car on."
-    & $say "Applies everything in one pass (no reboot). Check DONE.txt / done.log on the stick after."
+    & $say "Applies everything in one pass (no reboot). Check DONE.txt / INSTALLED.txt / done.log on the stick after."
 }
 
 # =========================================================================
