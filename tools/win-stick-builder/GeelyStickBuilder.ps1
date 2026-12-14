@@ -159,7 +159,7 @@ function Build-DoneSh([hashtable]$sel, [string]$animVal) {
     & $add '# ---------- extra APKs (install every *.apk physically on the stick) ----------'
     & $add 'APKTMP=/data/local/tmp/geely_apk; mkdir -p "$APKTMP" 2>/dev/null; : > "$APKTMP/.seen"'
     & $add 'AF=0; AOK=0; AFAIL=0'
-    & $add 'for d in "$USB/assets/apps" "$USB/apps" "$USB"; do'
+    & $add 'for d in "$USB/assets/apps" "$USB/apps" "$USB/assets" "$USB"; do'
     & $add '  for a in "$d"/*.apk; do'
     & $add '    [ -f "$a" ] || continue'
     & $add '    b=${a##*/}'
@@ -326,24 +326,30 @@ function Invoke-Build($drive, [hashtable]$sel, [string]$animVal, $logBox) {
         & $say "Wrote done.sh"
     }
 
-    $needAssets = $false
-    foreach ($f in $Features) { if ($sel[$f.Key] -and (($f.Assets.Count -gt 0) -or ($f.Key -eq 'apps'))) { $needAssets = $true } }
-    if ($needAssets) {
+    # Revert needs no assets. For a normal build, always stage an assets folder:
+    # copy each ticked feature's named assets, plus EVERY *.apk in the source
+    # assets folder (and assets\apps\). done.sh installs whatever ends up here.
+    if (-not $sel['revert']) {
         $dstA = Join-Path $root 'assets'
         New-Item -ItemType Directory -Force -Path $dstA | Out-Null
         foreach ($f in $Features) {
             if (-not $sel[$f.Key]) { continue }
             foreach ($a in $f.Assets) {
-                Copy-Item (Join-Path $AssetsDir $a) (Join-Path $dstA $a) -Force
-                & $say "Copied asset: $a"
+                $srcAsset = Join-Path $AssetsDir $a
+                if (Test-Path $srcAsset) { Copy-Item $srcAsset (Join-Path $dstA $a) -Force; & $say "Copied asset: $a" }
             }
-            if ($f.Key -eq 'apps') {
-                $srcApps = Join-Path $AssetsDir 'apps'
-                $dstApps = Join-Path $dstA 'apps'
-                New-Item -ItemType Directory -Force -Path $dstApps | Out-Null
-                Get-ChildItem -Path $srcApps -Filter *.apk -File | ForEach-Object {
-                    Copy-Item $_.FullName (Join-Path $dstApps $_.Name) -Force; & $say "Copied app: $($_.Name)"
-                }
+        }
+        # Bundle every APK sitting loose in the source assets folder.
+        Get-ChildItem -Path $AssetsDir -Filter *.apk -File -ErrorAction SilentlyContinue | ForEach-Object {
+            Copy-Item $_.FullName (Join-Path $dstA $_.Name) -Force; & $say "Bundled APK: $($_.Name)"
+        }
+        # Bundle any APKs kept in an assets\apps\ subfolder too.
+        $srcApps = Join-Path $AssetsDir 'apps'
+        if (Test-Path $srcApps) {
+            $dstApps = Join-Path $dstA 'apps'
+            New-Item -ItemType Directory -Force -Path $dstApps | Out-Null
+            Get-ChildItem -Path $srcApps -Filter *.apk -File -ErrorAction SilentlyContinue | ForEach-Object {
+                Copy-Item $_.FullName (Join-Path $dstApps $_.Name) -Force; & $say "Bundled APK: apps\$($_.Name)"
             }
         }
     }
