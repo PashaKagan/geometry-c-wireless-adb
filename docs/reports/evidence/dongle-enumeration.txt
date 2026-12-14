@@ -1,0 +1,24 @@
+Live USB enumeration of the AAWireless Two dongle on the head unit
+(captured with HUR 7.2.3 installed; serial number redacted)
+Head unit: Geely Geometry C 2022, ECARX/MediaTek, Android 5.1 (API 22), not rooted
+=====================================================================
+
+11-05 18:02:15.209 D/UsbHostManager( 1312): Added device UsbDevice[mName=/dev/bus/usb/001/006,mVendorId=6353,mProductId=20193,mClass=0,mSubclass=0,mProtocol=0,mManufacturerName=AAWireless,mProductName=AAWireless,mSerialNumber=<SERIAL_REDACTED>,mConfigurations=[...]
+11-05 18:02:15.218 I/ActivityManager( 1312): START u0 {act=android.hardware.usb.action.USB_DEVICE_ATTACHED flg=0x10000000 cmp=gb.xxy.hr/.activities.MainActivity (has extras)} from uid 1000 pid 1312 on display 0
+11-05 18:02:15.840 D/USB-SERVICE(11221): Success controlTransfer len: 2  acc_ver: 2
+11-05 18:02:15.841 D/USB-SERVICE(11221): Success controlTransfer len: 8  index: 0  string: "Android"
+11-05 18:02:15.842 D/USB-SERVICE(11221): Success controlTransfer len: 13  index: 1  string: "Android Auto"
+11-05 18:02:15.844 D/USB-SERVICE(11221): Success controlTransfer len: 13  index: 2  string: "Android Auto"
+11-05 18:02:15.845 D/USB-SERVICE(11221): Success controlTransfer len: 6  index: 3  string: "2.0.1"
+11-05 18:02:15.846 D/USB-SERVICE(11221): Success controlTransfer len: 102  index: 4  string: "https://forum.xda-developers.com/general/paid-software/android-4-1-headunit-reloaded-android-t3432348"
+11-05 18:02:15.848 D/USB-SERVICE(11221): Success controlTransfer len: 13  index: 5  string: "HU-AAAAAA001"
+11-05 18:02:16.850 W/System.err( 1312): java.lang.IllegalArgumentException: device /dev/bus/usb/001/006 does not exist or is restricted
+11-05 18:02:16.851 W/System.err( 1312): 	at com.android.server.usb.UsbHostManager.openDevice(UsbHostManager.java:278)
+11-05 18:02:16.851 W/System.err( 1312): 	at com.android.server.usb.UsbService.openDevice(UsbService.java:165)
+11-05 18:02:16.852 E/UsbManager(11221): exception in UsbManager.openDevice
+11-05 18:02:16.852 E/UsbManager(11221): java.lang.IllegalArgumentException: device /dev/bus/usb/001/006 does not exist or is restricted
+11-05 18:02:16.852 E/UsbManager(11221): 	at android.hardware.usb.IUsbManager$Stub$Proxy.openDevice(IUsbManager.java:381)
+11-05 18:02:16.852 E/UsbManager(11221): 	at android.hardware.usb.UsbManager.openDevice(UsbManager.java:323)
+11-05 18:02:16.853 W/System.err(11221): java.lang.NullPointerException: Attempt to invoke virtual method 'int android.hardware.usb.UsbDeviceConnection.controlTransfer(int, int, int, int, byte[], int, int)' on a null object reference
+11-05 18:02:16.982 D/UsbHostManager( 1312): Added device UsbDevice[mName=/dev/bus/usb/001/007,mVendorId=6353,mProductId=11520,mClass=0,mSubclass=0,mProtocol=0,mManufacturerName=AAWireless,mProductName=AAWireless,mSerialNumber=<SERIAL_REDACTED>,mConfigurations=[...]
+11-05 18:02:16.988 I/ActivityManager( 1312): START u0 {act=android.hardware.usb.action.USB_DEVICE_ATTACHED flg=0x10000000 cmp=gb.xxy.hr/.activities.MainActivity (has extras)} from uid 1000 pid 1312 on display 0

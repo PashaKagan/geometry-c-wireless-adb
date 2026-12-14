@@ -1,0 +1,48 @@
+GEELY GEOMETRY C — HEAD-UNIT VEHICLE FEATURE MAP
+(extracted 2026-11-05 from com.neusoft.ecarx.settingwidget component dump)
+=========================================================================
+These are the 31 vehicle feature switches the head-unit software supports for the
+model line. Which appear in YOUR Settings is decided at runtime by the car's BCM
+config over the vehicle bus (not an Android prop) - a switch existing here does NOT
+mean your trim has it. Build: ge13j_qj_2wk / model E01.
+
+WIPER / RAIN
+  WiperLinkageSwitch   Rear-wiper linkage: rear wiper auto-runs when reverse is
+                       selected while front wipers are on (some builds also wiper->washer).
+  RLSSwitch            Rain/Light Sensor = auto wipers + auto headlights ("Intelligent"
+                       wiper mode). Already present & on for you.
+
+ADAS / SAFETY (need radar+camera hardware)
+  BSDSwitch  Blind-Spot Detection      LCASwitch  Lane-Change Assist
+  RCTASwitch Rear Cross-Traffic Alert  RCWSwitch  Rear Collision Warning
+  DOWSwitch  Door-Open Warning         SLIFSwitch Speed-Limit/sign recognition
+
+LIGHTING
+  DayLightSwitch DRLs    UsherLightSwitch welcome/follow-me-home
+  WALSwitch Walk-Away auto-lock
+
+CONVENIENCE / COMFORT
+  CarPlaySwitch Apple CarPlay      HUDSwitch + HUDInputSwitch Head-Up Display
+  WirelessChargeSwitch phone pad   StopStartSwitch engine auto stop-start
+  ChairAnimSwitch seat welcome/easy-entry movement
+  RearMirrorSwitch / TiltedRearMirror auto-dip mirror in reverse
+  AntiPinchSwitch window anti-pinch   VRSwitch voice recognition
+  VolumeVersusSpeedSwitch speed-dependent volume
+
+ALERTS / MISC
+  AVASwitch EV pedestrian sound   AnyDoorOpenWarnSwitch door-open warning
+  TerminalOnWarnSwitch accessory-left-on   BeepSwitch chime
+  EtcSwitch ETC toll module   DVRRecordSwitch dashcam recording
+  DriveVideoForbiddenSwitch disable video while driving
+  (less certain: APUSwitch, ALADSwitch, ALODSwitch - likely auto-lock-while-driving /
+   auto-unlock variants)
+
+NOTES
+  - "Unlocking" a hidden feature means changing BCM vehicle config/coding (dealer tool
+    or vehicle-bus coding) - the un-rooted head unit cannot do it in software.
+  - Worth checking in your Settings for ones you may have but not noticed:
+    CarPlay, HUD, wireless charge, walk-away lock, welcome lights, WiperLinkage, speed-volume.
+  - Factory/engineer screens exist (megatron engineermode / factorymode USBTestResultActivity)
+    - calibration/flashing tools, launchable via ADB am start but DO NOT touch.
+  - Deeper logic (what each switch writes, ADB-triggerability) needs a clean re-pull of
+    Setting.apk / settingwidget APK (yesterday's Setting.apk pull was truncated).
