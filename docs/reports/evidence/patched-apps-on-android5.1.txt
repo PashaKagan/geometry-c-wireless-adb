@@ -1,0 +1,20 @@
+Behavior of the PATCHED apps (bare vendor-id="6353" rule re-added, rebuilt + resigned)
+on the same head unit. Confirms the filter fix restores detection; also shows the
+remaining, separate hurdles to a full session on this Android-5.1 unit.
+=====================================================================
+
+-- Patched HUR 9.0: launches on the dongle attach, starts its transport service,
+   then the service is torn down (process ends) --
+11-05 18:22:08.810 I/WindowState( 1312): WIN DEATH: Window{3117edeb u0 gb.xxy.hr/gb.xxy.hr.activities.MainActivity}
+11-05 18:22:08.842 I/WindowManager( 1312): Losing focus: Window{3117edeb u0 gb.xxy.hr/gb.xxy.hr.activities.MainActivity EXITING}
+11-05 18:22:08.863 I/ActivityManager( 1312): Process gb.xxy.hr (pid 22163) has died
+11-05 18:22:08.599 I/BufferQueueProducer(  242): [gb.xxy.hr/gb.xxy.hr.activities.MainActivity](this:0x7f98948000,id:46,api:1,p:22163,c:242) queueBuffer: fps=0.35 dur=45682.49 max=45259.43 min=21.90
+11-05 18:22:08.716 W/HU-TransportService_Headunit Reloaded V9.0(22163): java.lang.Exception
+11-05 18:22:08.716 W/HU-TransportService_Headunit Reloaded V9.0(22163): 	at gb.xxy.hr.TransporterService.onDestroy(r8-map-id-e0df9e11ca41857e27e1e0ea0b70721062a1b7ef3b4b4315f38d6c9582e51e93:4)
+
+-- Patched Headunit Revived 4.0.0-beta1: launches, but drops into OnboardingActivity
+   (first-run setup) rather than connecting --
+11-05 18:48:15.722 I/ActivityManager( 1312): START u0 {act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=com.andrerinas.headunitrevived/com.andrerinas.openheadunit.main.MainActivity bnds=[0,345][320,634]} from uid 10022 pid 4448 on display 0
+11-05 18:48:17.028 I/ActivityManager( 1312): START u0 {flg=0x10000000 cmp=com.andrerinas.headunitrevived/com.andrerinas.openheadunit.main.OnboardingActivity} from uid 10067 pid 5921 on display 0
+11-05 18:48:17.036 D/ActivityManager( 1312): [BMW] insertTaskAtTop fromHome = false lastStack = ActivityStack{5d35033 stackId=1, 7 tasks} this = ActivityStack{5d35033 stackId=1, 7 tasks} topTask() = TaskRecord{1d3dd011 #25141 A=com.andrerinas.headunitrevived.onboarding U=0 sz=0}
+11-05 18:48:17.580 D/ActivityWatcherHelp( 3845): activityStarting activityName = com.andrerinas.openheadunit.main.OnboardingActivity

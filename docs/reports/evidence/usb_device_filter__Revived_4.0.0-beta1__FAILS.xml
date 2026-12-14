@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <usb-device product-id="11520" vendor-id="6353" />
+    <usb-device product-id="11521" vendor-id="6353" />
+    <usb-device class="255" protocol="0" subclass="255" />
+    <usb-device class="255" protocol="1" subclass="66" />
+    <usb-device class="6" protocol="1" subclass="1" />
+    <usb-device class="224" protocol="3" subclass="1" />
+    <usb-device class="239" protocol="1" subclass="4" />
+    <usb-device class="8" protocol="1" subclass="6" />
+</resources>

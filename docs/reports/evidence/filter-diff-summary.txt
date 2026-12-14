@@ -1,0 +1,43 @@
+USB device-filter comparison — Google VID 0x18D1 (decimal 6353) rules only
+=========================================================================
+The AAWireless dongle presents under Google's vendor id 0x18D1 (6353).
+Only the rules that can match that VID are shown here.
+
+HUR 7.2.3  (WORKING) — res/xml/usb_device_filter.xml:
+    <usb-device product-id="11520" vendor-id="16601" />   (16601 = 0x40D9)
+    <usb-device product-id="11521" vendor-id="16601" />
+    <usb-device vendor-id="6353" />        <-- BARE Google-VID rule: matches ANY 0x18D1 device
+    ... (many other bare vendor-id rules) ...
+
+HUR 9.0  (FAILS) — res/xml/usb_device_filter.xml:
+    <usb-device product-id="11520" vendor-id="6353" />    (0x18D1:0x2D00 = AOA accessory mode)
+    <usb-device product-id="11521" vendor-id="6353" />    (0x18D1:0x2D01 = AOA + ADB)
+    <usb-device class="255" vendor-id="6353" />           (vendor-specific class only)
+    <usb-device class="6"   vendor-id="6353" />           (PTP/still-image class only)
+    ^ the BARE <usb-device vendor-id="6353" /> rule is GONE.
+
+Headunit Revived 4.0.0-beta1  (FAILS) — res/xml/usb_device_filter.xml:
+    <usb-device product-id="11520" vendor-id="6353" />    (AOA only)
+    <usb-device product-id="11521" vendor-id="6353" />    (AOA only)
+    <usb-device class="255" protocol="0" subclass="255" />
+    <usb-device class="255" protocol="1" subclass="66" />
+    <usb-device class="6"   protocol="1" subclass="1" />
+    <usb-device class="224" protocol="3" subclass="1" />
+    <usb-device class="239" protocol="1" subclass="4" />
+    <usb-device class="8"   protocol="1" subclass="6" />
+    ^ no bare Google-VID rule at all; only AOA product-ids + generic classes.
+
+WHY THIS MATTERS
+----------------
+The dongle's IDLE descriptor (captured live on the head unit, see dongle-enumeration.txt):
+    vendorId=6353 (0x18D1)  productId=20193 (0x4EE1)  class=0  subclass=0  protocol=0
+
+- 7.2.3's bare <usb-device vendor-id="6353" /> MATCHES it  -> app is launched on attach.
+- 9.0 requires product-id 11520/11521 OR class 6/255 for VID 6353.
+  The idle dongle is product-id 20193, class 0 -> matches NEITHER -> app never launched.
+- Revived has no bare VID rule either -> same result.
+
+FIX (verified): re-add the bare rule to res/xml/usb_device_filter.xml:
+    <usb-device vendor-id="6353" />
+After adding this (APK rebuilt + resigned), both HUR 9.0 and Revived DO receive the
+USB_DEVICE_ATTACHED intent for the idle dongle again.
