@@ -359,13 +359,17 @@ class MainActivity : AppCompatActivity() {
                 val work = File(cacheDir, "fromphone_${ts()}").apply { deleteRecursively(); mkdirs() }
                 contentResolver.openInputStream(uri).use { ins ->
                     if (ins == null) { log("Couldn't open the selected file."); work.deleteRecursively(); busyOff(); return@execute }
+                    val workCanon = work.canonicalPath + File.separator
                     java.util.zip.ZipInputStream(java.io.BufferedInputStream(ins)).use { zis ->
                         var e = zis.nextEntry
                         while (e != null) {
                             val name = e.name.replace('\\', '/')
-                            if (!name.contains("..")) {
-                                val outF = File(work, name)
+                            val outF = File(work, name)
+                            // Zip Slip guard: the resolved path must stay inside work/.
+                            if (outF.canonicalPath.startsWith(workCanon)) {
                                 if (e.isDirectory) outF.mkdirs() else { outF.parentFile?.mkdirs(); java.io.FileOutputStream(outF).use { zis.copyTo(it) } }
+                            } else {
+                                log("Skipped suspicious zip entry: $name")
                             }
                             zis.closeEntry(); e = zis.nextEntry
                         }
@@ -374,6 +378,8 @@ class MainActivity : AppCompatActivity() {
                 val manifest = File(work, "manifest.txt")
                 val pkg = if (manifest.isFile) manifest.readLines().firstOrNull { it.startsWith("pkg=") }?.removePrefix("pkg=")?.trim() else null
                 if (pkg.isNullOrBlank()) { log("This zip has no manifest.txt with pkg= — not a Geely Remote app backup."); work.deleteRecursively(); busyOff(); return@execute }
+                // pkg goes into shell commands on the unit; accept only a valid package name.
+                if (!pkg.matches(Regex("^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+\$"))) { log("Refusing restore: '$pkg' is not a valid package name."); work.deleteRecursively(); busyOff(); return@execute }
                 val hasApk = work.listFiles { f -> f.name.endsWith(".apk") }?.isNotEmpty() == true
                 if (!File(work, "data").isDirectory || !hasApk) { log("Zip is missing the APK or data/ — can't restore."); work.deleteRecursively(); busyOff(); return@execute }
                 busyOff()
@@ -449,6 +455,7 @@ class MainActivity : AppCompatActivity() {
         BB=/system/bin/busybox
         P="$pkg"
         OUT="$backupRoot/$pkg/$ts"
+        [ "§(id -u)" = "0" ] || { echo "ERR: backup needs root (install the root toggle first, then reconnect as root)"; exit 3; }
         §BB cp 2>&1 | §BB grep -q BusyBox || { echo "ERR: this unit's busybox has no cp applet"; exit 2; }
         rm -rf "§OUT"; mkdir -p "§OUT" || { echo "ERR: cannot create §OUT"; exit 1; }
         pm path "§P" | while IFS= read -r l; do a=§{l#package:}; [ -f "§a" ] && cp "§a" "§OUT/"; done
@@ -482,7 +489,7 @@ class MainActivity : AppCompatActivity() {
         else
           R=§(pm install -r "§1" 2>&1)
         fi
-        case "§R" in *Success*) echo "install: ok" ;; *) echo "install -r failed, trying clean reinstall…"; pm uninstall "§P" >/dev/null 2>&1; R=§(pm install "§1" 2>&1); echo "install: §R" ;; esac
+        case "§R" in *Success*) echo "install: ok" ;; *) echo "install -r failed, trying clean reinstall…"; pm uninstall "§P" >/dev/null 2>&1; if [ §# -gt 1 ]; then R=§(pm install-multiple "§@" 2>&1); else R=§(pm install "§1" 2>&1); fi; echo "install: §R" ;; esac
         case "§R" in *Success*) ;; *) echo "ERR: could not install the backed-up APK: §R"; exit 1 ;; esac
         am force-stop "§P" 2>/dev/null
         D=/data/data/"§P"

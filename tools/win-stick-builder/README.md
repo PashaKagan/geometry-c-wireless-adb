@@ -9,7 +9,8 @@ instead of hand-assembling scripts.
 
 ## Download
 
-Grab the packaged zip from the repo's Releases (built by CI, no binaries bundled):
+Grab the packaged zip from the repo's Releases (built by CI; it bundles the author's own
+scripts and self-compiled binaries, only third-party APKs are left out):
 **https://github.com/PashaKagan/geometry-c-wireless-adb/releases/download/stick-builder/GeelyStickBuilder.zip**
 
 ## Run it
@@ -35,9 +36,9 @@ letter and size** in the confirm dialog before you hit yes. Use a small (≤ 32 
 | Steering-wheel fix | `/system/bin/steering.sh` + autostart | `steering.sh` (shipped) |
 | Settings shortcut app | `pm install` | `Settings_1.0.apk` (you supply) |
 | Set animation scale | 3 global settings | — |
-| Seat-preset fix | runs `assets/seatfix.sh` | `seatfix.sh` (you supply) |
+| Seat-preset fix | runs `assets/seatfix.sh` | `seatfix.sh` (shipped) |
 | Read-only partition backup | `dd` to the stick (can't brick) | — |
-| Extra APKs | `pm install assets/apps/*.apk` | your APKs |
+| Extra APKs (when ticked) | bundles + `pm install`s every `*.apk` on the stick | your APKs in `assets\` or `assets\apps\` |
 | **Revert to stock** | undoes the toolkit (runs alone) | — |
 
 The generated `done.sh` honours the unit's quirks automatically: single pass (the hook runs once per
@@ -61,5 +62,12 @@ all three to put things back precisely.
 - It stashes a backup copy of the trigger folder in `_trigger_backup\` on the stick (the firmware
   deletes the live one after it runs), so you can re-insert later without rebuilding.
 - Pure-PowerShell + WinForms — no install, no build step. Works on Windows 10/11.
-- Not yet run end-to-end on hardware at the time of writing; review the generated `done.sh` on the
-  stick before inserting if you want to be cautious.
+- The wireless-ADB, root, steering and animation toggles have been run end-to-end on the author's
+  unit (2022 Geometry C, build `SWGE13J…`). The seat fix stays off (risky/unverified). As always
+  on device-owner tooling, review the generated `done.sh` on the stick before inserting.
+
+> **Security:** the wireless-ADB toggle leaves `adbd` listening on TCP 5555, and with root installed
+> it runs as root. Anyone on the same Wi-Fi can then `adb connect` and get a root shell. Keep the car
+> on your phone's hotspot or a trusted home network — **never join it to public/untrusted Wi-Fi** with
+> this on. To turn it off, build a **Revert to stock** stick, or disable Wireless debugging in the
+> unit's Developer options.

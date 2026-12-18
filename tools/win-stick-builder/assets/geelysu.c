@@ -75,7 +75,11 @@ static void serve(int c) {
     struct msghdr m = {0}; m.msg_iov = &iov; m.msg_iovlen = 1; m.msg_control = cbuf; m.msg_controllen = sizeof cbuf;
     if (recvmsg(c, &m, 0) <= 0) { close(c); return; }
     struct cmsghdr *cm = CMSG_FIRSTHDR(&m);
-    if (cm && cm->cmsg_type == SCM_RIGHTS) memcpy(fds, CMSG_DATA(cm), sizeof fds);
+    // Only copy if the control message really carries all 3 fds; a short/garbage
+    // cmsg would otherwise make us read uninitialized fd values and dup2() them.
+    if (cm && cm->cmsg_level == SOL_SOCKET && cm->cmsg_type == SCM_RIGHTS
+        && cm->cmsg_len >= CMSG_LEN(sizeof fds))
+        memcpy(fds, CMSG_DATA(cm), sizeof fds);
     int argc; if (recv_all(c, &argc, 4) || argc < 0 || argc > MAXARGS) goto out;
     char *argv[MAXARGS + 4]; int i;
     for (i = 0; i < argc; i++) {
