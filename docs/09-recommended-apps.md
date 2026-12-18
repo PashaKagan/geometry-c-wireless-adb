@@ -15,6 +15,10 @@ file-manager method; Play links below are just for identifying the app / grabbin
   required. Get it from the **releases page** —
   https://github.com/andreknieriem/open-headunit/releases — and it has an in-app **Check for Updates**
   to stay current. Open source and actively maintained.
+  - *On the older Headunit Reloaded (HUR):* 7.2.3 works with the dongle but 9.0 doesn't launch on this
+    unit, due to a USB device-filter regression (the bare `vendor-id="6353"` rule was dropped, so the
+    dongle's idle `18D1:4EE1` identity no longer matches). The decoded filters and the one-line fix are
+    in [`docs/reports/evidence/`](reports/evidence/) if you're on HUR and hit this.
 - **Geely Remote** — the phone-side remote for this unit (root terminal, installs, diagnostics). See
   [doc 8](08-geely-remote-app.md); source + APK live in this project.
 

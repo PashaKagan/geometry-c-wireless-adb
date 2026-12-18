@@ -46,7 +46,7 @@ $Features = @(
     [pscustomobject]@{ Key='anim';   Label='Set UI animation scale';                               Help='Lighter/snappier UI. Choose the scale on the right.'; Assets=@() }
     [pscustomobject]@{ Key='seat';   Label='Seat-preset fix (clears vehicle-settings + reboots) - RISKY, UNVERIFIED';   Help='pm clear com.neusoft.optimus.wheeljack.setting, then reboot. May fix a corrupted seat preset - but a community report says it can wipe ALL your user settings, and it is UNVERIFIED. Leave off unless the seat preset is already broken.'; Assets=@('seatfix.sh') }
     [pscustomobject]@{ Key='backup'; Label='Read-only partition backup to the stick';              Help='dd of the critical small partitions (never touches resources). Cannot brick.'; Assets=@() }
-    [pscustomobject]@{ Key='apps';   Label='Bundle extra APKs (from assets\apps\) onto the stick';  Help='Copies every *.apk in assets\apps onto the stick at build time. Either way, at boot the stick installs EVERY *.apk it finds (in assets\apps, a top-level apps\, or the stick root), so you can also just drop APKs onto a finished stick. Results are written to INSTALLED.txt + done.log.'; Assets=@() }
+    [pscustomobject]@{ Key='apps';   Label='Bundle extra APKs (from assets\apps\) onto the stick';  Help='When ticked: bundles every *.apk from assets\ and assets\apps\ onto the stick, and at boot installs every *.apk found on the stick (assets\apps, a top-level apps\, assets\, or the stick root), so dropping APKs onto a built stick works too. Unticked = no APKs bundled or installed (so backup-only sticks stay clean). Settings_1.0.apk is handled by its own toggle. Results in INSTALLED.txt + done.log.'; Assets=@() }
     [pscustomobject]@{ Key='revert'; Label='Revert to stock (undo everything the toolkit did)';     Help='Runs ALONE, ignoring the ticks above. Removes the steering daemon, root (patched adbd + su + geelysu), the Settings/extra APKs this toolkit installed, resets animations, and turns persistent wireless ADB back off. Cannot undo one-way actions like the seat fix; not a substitute for a factory reset or the partition backup.'; Assets=@() }
 )
 
@@ -139,11 +139,13 @@ function Build-DoneSh([hashtable]$sel, [string]$animVal) {
         & $add 'sys_ro'
     }
 
-    # Record the package list before any install so "revert to stock" can uninstall
-    # exactly what this stick added. Always done (the APK scan below always runs).
-    & $add '# ---------- record installed packages (so revert can uninstall exactly these) ----------'
-    & $add 'mkdir -p /data/geely-stock 2>/dev/null'
-    & $add 'pm list packages 2>/dev/null | sort > /data/geely-stock/_before'
+    # Record the installed package list before any install, so "revert to stock" can
+    # uninstall exactly what this stick added. Only when something actually installs.
+    if ($sel['setapp'] -or $sel['apps']) {
+        & $add '# ---------- record installed packages (so revert can uninstall exactly these) ----------'
+        & $add 'mkdir -p /data/geely-stock 2>/dev/null'
+        & $add 'pm list packages 2>/dev/null | sort > /data/geely-stock/_before'
+    }
 
     if ($sel['setapp']) {
         & $add '# ---------- Settings shortcut app ----------'
@@ -151,35 +153,40 @@ function Build-DoneSh([hashtable]$sel, [string]$animVal) {
         & $add 'log "settings app installed"'
     }
 
-    # Extra APKs: scan the stick itself at boot and install EVERY *.apk found, so
-    # dropping APKs onto a finished stick works (not only ones baked in at build).
-    # Looks in assets/apps, a top-level apps/, and the stick root; de-dupes by name;
-    # stages to /data/local/tmp (pm install can be unreliable straight off FAT32);
-    # records each result and writes INSTALLED.txt so a failure is never silent.
-    & $add '# ---------- extra APKs (install every *.apk physically on the stick) ----------'
-    & $add 'APKTMP=/data/local/tmp/geely_apk; mkdir -p "$APKTMP" 2>/dev/null; : > "$APKTMP/.seen"'
-    & $add 'AF=0; AOK=0; AFAIL=0'
-    & $add 'for d in "$USB/assets/apps" "$USB/apps" "$USB/assets" "$USB"; do'
-    & $add '  for a in "$d"/*.apk; do'
-    & $add '    [ -f "$a" ] || continue'
-    & $add '    b=${a##*/}'
-    & $add '    $BB grep -qxF "$b" "$APKTMP/.seen" 2>/dev/null && continue'
-    & $add '    echo "$b" >> "$APKTMP/.seen"'
-    & $add '    AF=$((AF+1))'
-    & $add '    cp "$a" "$APKTMP/$b" 2>>"$USB/done.log"'
-    & $add '    R=$(pm install -r -d "$APKTMP/$b" 2>&1); echo "pm install $b: $R" >> "$USB/done.log"'
-    & $add '    case "$R" in *Success*) AOK=$((AOK+1)); log "installed $b" ;; *) AFAIL=$((AFAIL+1)); log "FAILED $b: $R" ;; esac'
-    & $add '    rm -f "$APKTMP/$b" 2>/dev/null'
-    & $add '  done'
-    & $add 'done'
-    & $add 'rm -rf "$APKTMP" 2>/dev/null'
-    & $add 'echo "APKs: found=$AF installed=$AOK failed=$AFAIL" > "$USB/INSTALLED.txt"; sync'
-    & $add 'log "APKs: found=$AF installed=$AOK failed=$AFAIL"'
+    if ($sel['apps']) {
+        # Extra APKs (only when the toggle is on): scan the stick at boot and install
+        # EVERY *.apk found, so dropping APKs onto a finished stick works too. Looks in
+        # assets/apps, a top-level apps/, assets/, and the stick root; de-dupes by name;
+        # skips Settings_1.0.apk (the setapp toggle owns it); stages to /data/local/tmp
+        # (pm install off FAT32 is flaky); logs each result and writes INSTALLED.txt.
+        & $add '# ---------- extra APKs (install every *.apk physically on the stick) ----------'
+        & $add 'APKTMP=/data/local/tmp/geely_apk; mkdir -p "$APKTMP" 2>/dev/null; : > "$APKTMP/.seen"'
+        & $add 'AF=0; AOK=0; AFAIL=0'
+        & $add 'for d in "$USB/assets/apps" "$USB/apps" "$USB/assets" "$USB"; do'
+        & $add '  for a in "$d"/*.apk; do'
+        & $add '    [ -f "$a" ] || continue'
+        & $add '    b=${a##*/}'
+        & $add '    [ "$b" = "Settings_1.0.apk" ] && continue'
+        & $add '    $BB grep -qxF "$b" "$APKTMP/.seen" 2>/dev/null && continue'
+        & $add '    echo "$b" >> "$APKTMP/.seen"'
+        & $add '    AF=$((AF+1))'
+        & $add '    cp "$a" "$APKTMP/$b" 2>>"$USB/done.log"'
+        & $add '    R=$(pm install -r -d "$APKTMP/$b" 2>&1); echo "pm install $b: $R" >> "$USB/done.log"'
+        & $add '    case "$R" in *Success*) AOK=$((AOK+1)); log "installed $b" ;; *) AFAIL=$((AFAIL+1)); log "FAILED $b: $R" ;; esac'
+        & $add '    rm -f "$APKTMP/$b" 2>/dev/null'
+        & $add '  done'
+        & $add 'done'
+        & $add 'rm -rf "$APKTMP" 2>/dev/null'
+        & $add 'echo "APKs: found=$AF installed=$AOK failed=$AFAIL" > "$USB/INSTALLED.txt"; sync'
+        & $add 'log "APKs: found=$AF installed=$AOK failed=$AFAIL"'
+    }
 
-    & $add 'pm list packages 2>/dev/null | sort > /data/geely-stock/_after'
-    & $add '$BB grep -vxF -f /data/geely-stock/_before /data/geely-stock/_after >> /data/geely-stock/installed-pkgs 2>/dev/null'
-    & $add 'rm -f /data/geely-stock/_before /data/geely-stock/_after'
-    & $add 'log "recorded newly installed packages for revert"'
+    if ($sel['setapp'] -or $sel['apps']) {
+        & $add 'pm list packages 2>/dev/null | sort > /data/geely-stock/_after'
+        & $add '$BB grep -vxF -f /data/geely-stock/_before /data/geely-stock/_after >> /data/geely-stock/installed-pkgs 2>/dev/null'
+        & $add 'rm -f /data/geely-stock/_before /data/geely-stock/_after'
+        & $add 'log "recorded newly installed packages for revert"'
+    }
 
     if ($sel['root'])  { & $add '/system/xbin/geelysu --daemon' }
     if ($sel['wheel']) { & $add '( /system/bin/sh /system/bin/steering.sh now >/dev/null 2>&1 & )' }
@@ -253,15 +260,15 @@ function Build-RevertSh {
 
     & $add '# stop our running daemons'
     & $add 'for n in steering rootadb geelysu; do for p in $($BB ps 2>/dev/null | $BB grep "$n" | $BB grep -v grep | $BB awk ''{print $1}''); do kill $p 2>/dev/null; done; done'
-    & $add '# undo the live root bind-mount (reverts to stock adbd immediately; harmless if not bound)'
-    & $add 'umount /sbin/adbd 2>/dev/null'
+    & $add '# undo the live root bind-mount (reverts to stock adbd; stop adbd first so the umount is not EBUSY)'
+    & $add 'stop adbd 2>/dev/null; sleep 1; umount /sbin/adbd 2>/dev/null; $BB umount /sbin/adbd 2>/dev/null; start adbd 2>/dev/null'
 
     & $add '# uninstall exactly the packages this toolkit installed (recorded at install time)'
     & $add 'if [ -f /data/geely-stock/installed-pkgs ]; then while IFS= read -r pk; do pk=${pk#package:}; [ -n "$pk" ] && pm uninstall "$pk" >/dev/null 2>&1 && log "uninstalled $pk"; done < /data/geely-stock/installed-pkgs; fi'
 
     & $add 'sys_rw'
     & $add '# restore the stock install-recovery.sh if we backed it up; else strip our lines'
-    & $add 'if [ -f /system/etc/geely-stock/install-recovery.sh.orig ]; then cp /system/etc/geely-stock/install-recovery.sh.orig "$IR" && log "restored stock install-recovery.sh"; elif [ -f "$IR" ]; then $BB awk ''BEGIN{s=0} /# >>> geely-stick >>>/{s=1} s==0{print} /# <<< geely-stick <<</{s=0}'' "$IR" > "$IR.tmp"; $BB grep -v -E ''rootadb\.sh|geelysu|steering\.sh'' "$IR.tmp" > "$IR"; rm -f "$IR.tmp"; chmod 755 "$IR"; log "stripped geely-stick lines from install-recovery.sh"; fi'
+    & $add 'if [ -f /system/etc/geely-stock/install-recovery.sh.orig ]; then cp /system/etc/geely-stock/install-recovery.sh.orig "$IR" && chmod 755 "$IR" && log "restored stock install-recovery.sh"; elif [ -f "$IR" ]; then $BB awk ''BEGIN{s=0} /# >>> geely-stick >>>/{s=1} s==0{print} /# <<< geely-stick <<</{s=0}'' "$IR" > "$IR.tmp"; $BB grep -v -E ''rootadb\.sh|geelysu|steering\.sh'' "$IR.tmp" > "$IR"; rm -f "$IR.tmp"; chmod 755 "$IR"; log "stripped geely-stick lines from install-recovery.sh"; fi'
     & $add '# remove the files the toolkit added to /system'
     & $add 'rm -f /system/bin/steering.sh /system/bin/adbd_root /system/bin/rootadb.sh /system/xbin/geelysu /system/xbin/su /system/etc/geelysu.allow'
     & $add 'rm -rf /system/app/CarSettingApp /system/etc/geely-stock'
@@ -326,9 +333,9 @@ function Invoke-Build($drive, [hashtable]$sel, [string]$animVal, $logBox) {
         & $say "Wrote done.sh"
     }
 
-    # Revert needs no assets. For a normal build, always stage an assets folder:
-    # copy each ticked feature's named assets, plus EVERY *.apk in the source
-    # assets folder (and assets\apps\). done.sh installs whatever ends up here.
+    # Revert needs no assets. For a normal build, stage an assets folder with each
+    # ticked feature's named assets, and (only if the Extra-APKs toggle is on) every
+    # *.apk from the source assets\ and assets\apps\. done.sh installs what ends up here.
     if (-not $sel['revert']) {
         $dstA = Join-Path $root 'assets'
         New-Item -ItemType Directory -Force -Path $dstA | Out-Null
@@ -339,17 +346,21 @@ function Invoke-Build($drive, [hashtable]$sel, [string]$animVal, $logBox) {
                 if (Test-Path $srcAsset) { Copy-Item $srcAsset (Join-Path $dstA $a) -Force; & $say "Copied asset: $a" }
             }
         }
-        # Bundle every APK sitting loose in the source assets folder.
-        Get-ChildItem -Path $AssetsDir -Filter *.apk -File -ErrorAction SilentlyContinue | ForEach-Object {
-            Copy-Item $_.FullName (Join-Path $dstA $_.Name) -Force; & $say "Bundled APK: $($_.Name)"
-        }
-        # Bundle any APKs kept in an assets\apps\ subfolder too.
-        $srcApps = Join-Path $AssetsDir 'apps'
-        if (Test-Path $srcApps) {
-            $dstApps = Join-Path $dstA 'apps'
-            New-Item -ItemType Directory -Force -Path $dstApps | Out-Null
-            Get-ChildItem -Path $srcApps -Filter *.apk -File -ErrorAction SilentlyContinue | ForEach-Object {
-                Copy-Item $_.FullName (Join-Path $dstApps $_.Name) -Force; & $say "Bundled APK: apps\$($_.Name)"
+        # Bundle APKs only when the Extra-APKs toggle is on, so a backup-only or
+        # wADB-only stick never carries (or installs) stray APKs from assets\.
+        # Settings_1.0.apk is excluded here; its own toggle copies it when ticked.
+        if ($sel['apps']) {
+            Get-ChildItem -Path $AssetsDir -Filter *.apk -File -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -ne 'Settings_1.0.apk' } | ForEach-Object {
+                    Copy-Item $_.FullName (Join-Path $dstA $_.Name) -Force; & $say "Bundled APK: $($_.Name)"
+                }
+            $srcApps = Join-Path $AssetsDir 'apps'
+            if (Test-Path $srcApps) {
+                $dstApps = Join-Path $dstA 'apps'
+                New-Item -ItemType Directory -Force -Path $dstApps | Out-Null
+                Get-ChildItem -Path $srcApps -Filter *.apk -File -ErrorAction SilentlyContinue | ForEach-Object {
+                    Copy-Item $_.FullName (Join-Path $dstApps $_.Name) -Force; & $say "Bundled APK: apps\$($_.Name)"
+                }
             }
         }
     }

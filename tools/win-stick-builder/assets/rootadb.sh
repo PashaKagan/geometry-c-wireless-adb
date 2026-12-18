@@ -12,6 +12,17 @@ if [ -f /data/local/tmp/rootadb.disable ] || [ -f /cache/rootadb.disable ]; then
 [ -x /system/bin/adbd_root ] || { log "adbd_root missing"; exit 0; }
 uid_of_adbd(){ $BB ps | $BB grep "/sbin/adbd" | $BB grep -v grep | $BB awk '{print $2}' | $BB head -n 1; }
 if [ "$(uid_of_adbd)" = "root" ] || [ "$(uid_of_adbd)" = "0" ]; then log "adbd already root"; exit 0; fi
+# adbd_root is a byte-patch of ONE firmware's stock adbd; applying it over a different
+# /sbin/adbd is wrong. Refuse unless the live stock adbd matches the expected sha1 prefix.
+# Set EXPECT_ADBD_SHA1="" to skip this check (e.g. if you rebuilt adbd_root for your own build).
+EXPECT_ADBD_SHA1=9be1376f550d
+if [ -n "$EXPECT_ADBD_SHA1" ]; then
+  CUR_ADBD_SHA1=$($BB sha1sum /sbin/adbd 2>/dev/null | $BB awk '{print $1}')
+  case "$CUR_ADBD_SHA1" in
+    "$EXPECT_ADBD_SHA1"*) log "stock adbd sha1 ok ($CUR_ADBD_SHA1)" ;;
+    *) log "ABORT: /sbin/adbd sha1 '$CUR_ADBD_SHA1' != expected '$EXPECT_ADBD_SHA1*' - adbd_root is build-specific, NOT bind-mounting (rebuild per docs/03)"; exit 0 ;;
+  esac
+fi
 $BB grep -q " /sbin/adbd " /proc/mounts || mount -o bind /system/bin/adbd_root /sbin/adbd 2>>$L || $BB mount --bind /system/bin/adbd_root /sbin/adbd 2>>$L
 if ! $BB grep -q " /sbin/adbd " /proc/mounts; then log "bind mount FAILED"; exit 0; fi
 stop adbd; sleep 2; start adbd
