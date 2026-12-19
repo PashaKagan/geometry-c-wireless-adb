@@ -16,7 +16,9 @@ and (now) using the unit's root. It speaks ADB directly from the phone via a ven
   network.
 - **Root Terminal** — paste a command, run it **as root** on the unit, and **Copy** the output
   (handy for remote diagnostics). Plus a one-tap **Get report**.
-- **App management** — list / launch / uninstall apps (including system apps), **install APK(s)**.
+- **App management** — list / launch / uninstall apps (including system apps), **enable / disable
+  user apps** (reversible `pm disable-user`, offered for user apps only so a system component can't be
+  disabled into a brick; disabled apps are marked in the list), **install APK(s)**.
 - **App backup / restore (APK + data)** — keep a full, restorable backup of an app before trying a
   different version, and roll it back if you don't like the new one. See the section below.
 - **Quick tweaks** — fast (light) animations, **seat-preset fix**, **ADB-persistence test**.

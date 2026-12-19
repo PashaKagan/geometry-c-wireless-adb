@@ -227,15 +227,20 @@ class MainActivity : AppCompatActivity() {
                 val pkgs = raw.lines().mapNotNull { it.trim().removePrefix("package:").trim().ifEmpty { null } }
                     .filter { it.isNotBlank() && !it.startsWith("[") }.sorted()
                 if (pkgs.isEmpty()) { log("No packages found (or command failed)."); return@execute }
-                runOnUiThread { showAppsDialog(pkgs, system) }
+                // Which of these are currently disabled, so we can mark them and offer Enable.
+                val disabled = Adb.shell("pm list packages -d").lines()
+                    .mapNotNull { it.trim().removePrefix("package:").trim().ifEmpty { null } }
+                    .filter { it.isNotBlank() && !it.startsWith("[") }.toHashSet()
+                runOnUiThread { showAppsDialog(pkgs, system, disabled) }
             } catch (e: Exception) { log("List apps failed: ${e.message}") }
         }
     }
 
-    private fun showAppsDialog(pkgs: List<String>, system: Boolean) {
+    private fun showAppsDialog(pkgs: List<String>, system: Boolean, disabled: Set<String>) {
+        val labels = pkgs.map { if (it in disabled) "$it   — disabled" else it }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle((if (system) "System apps" else "User apps") + " (${pkgs.size})")
-            .setItems(pkgs.toTypedArray()) { _, which -> appActions(pkgs[which]) }
+            .setItems(labels) { _, which -> appActions(pkgs[which], system, pkgs[which] in disabled) }
             .setNeutralButton(if (system) "Show user apps" else "Show system apps") { _, _ ->
                 showSystemApps = !system; loadApps(!system)
             }
@@ -243,19 +248,47 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun appActions(pkg: String) {
+    private fun appActions(pkg: String, system: Boolean, disabled: Boolean) {
+        // Enable/Disable is offered for USER apps only — never for system packages,
+        // where disabling a component can brick the unit's UI.
+        val actions = ArrayList<String>()
+        actions.add("Launch on head unit")
+        if (!system) actions.add(if (disabled) "Enable" else "Disable (hide + force-stop)")
+        actions.add("Uninstall")
         AlertDialog.Builder(this)
-            .setTitle(pkg)
-            .setItems(arrayOf("Launch on head unit", "Uninstall")) { _, which ->
-                io.execute {
-                    try {
-                        if (which == 0) { Adb.shell("monkey -p $pkg -c android.intent.category.LAUNCHER 1"); log("Launched $pkg on the head unit.") }
-                        else log("Uninstall $pkg: " + Adb.shell("pm uninstall $pkg").trim())
-                    } catch (e: Exception) { log("Action failed: ${e.message}") }
+            .setTitle(pkg + if (disabled) "   (disabled)" else "")
+            .setItems(actions.toTypedArray()) { _, which ->
+                when (actions[which]) {
+                    "Launch on head unit" -> io.execute {
+                        try { Adb.shell("monkey -p $pkg -c android.intent.category.LAUNCHER 1"); log("Launched $pkg on the head unit.") }
+                        catch (e: Exception) { log("Action failed: ${e.message}") }
+                    }
+                    "Disable (hide + force-stop)" -> confirmDisable(pkg)
+                    "Enable" -> io.execute {
+                        try { log("Enable $pkg: " + Adb.shell("pm enable $pkg").trim()); setLogVisible(true) }
+                        catch (e: Exception) { log("Enable failed: ${e.message}"); setLogVisible(true) }
+                    }
+                    "Uninstall" -> io.execute {
+                        try { log("Uninstall $pkg: " + Adb.shell("pm uninstall $pkg").trim()) }
+                        catch (e: Exception) { log("Action failed: ${e.message}") }
+                    }
                 }
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    /** Disable a user app: pm disable-user keeps it installed (data intact) but hidden and
+     *  stopped, fully reversible with Enable. Restricted to user apps by the caller. */
+    private fun confirmDisable(pkg: String) {
+        AlertDialog.Builder(this).setTitle("Disable $pkg")
+            .setMessage("Disables and force-stops $pkg on the head unit. It disappears from the launcher and stops running, but its data is kept — re-enable it any time from this list. Continue?")
+            .setPositiveButton("Disable") { _, _ ->
+                io.execute {
+                    try { log("Disable $pkg: " + Adb.shell("pm disable-user --user 0 $pkg").trim()); setLogVisible(true) }
+                    catch (e: Exception) { log("Disable failed: ${e.message}"); setLogVisible(true) }
+                }
+            }.setNegativeButton("Cancel", null).show()
     }
 
     // ---- app backup / restore (APK + /data/data) ----
