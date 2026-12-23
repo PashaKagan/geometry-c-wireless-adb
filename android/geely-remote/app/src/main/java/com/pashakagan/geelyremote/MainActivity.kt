@@ -488,7 +488,7 @@ class MainActivity : AppCompatActivity() {
         BB=/system/bin/busybox
         P="$pkg"
         OUT="$backupRoot/$pkg/$ts"
-        [ "§(id -u)" = "0" ] || { echo "ERR: backup needs root (install the root toggle first, then reconnect as root)"; exit 3; }
+        case "§(id)" in *uid=0*) ;; *) echo "ERR: backup needs root (install the root toggle first, then reconnect as root)"; exit 3 ;; esac
         §BB cp 2>&1 | §BB grep -q BusyBox || { echo "ERR: this unit's busybox has no cp applet"; exit 2; }
         rm -rf "§OUT"; mkdir -p "§OUT" || { echo "ERR: cannot create §OUT"; exit 1; }
         pm path "§P" | while IFS= read -r l; do a=§{l#package:}; [ -f "§a" ] && cp "§a" "§OUT/"; done
